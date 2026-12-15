@@ -536,10 +536,17 @@
     updateZoomTransform();
   }, { passive: false });
 
-  // Mouse Drag Pan
+  let dragDistance = 0;
+  let downX = 0;
+  let downY = 0;
+
+  // Mouse Drag Pan & Outside Click to Close
   zoomViewport.addEventListener('mousedown', (e) => {
     if (e.target !== zoomCloseBtn) {
       isDragging = true;
+      dragDistance = 0;
+      downX = e.clientX;
+      downY = e.clientY;
       startX = e.clientX - panX;
       startY = e.clientY - panY;
     }
@@ -547,22 +554,30 @@
 
   window.addEventListener('mousemove', (e) => {
     if (!isDragging) return;
+    dragDistance = Math.hypot(e.clientX - downX, e.clientY - downY);
     panX = e.clientX - startX;
     panY = e.clientY - startY;
     updateZoomTransform();
   });
 
-  window.addEventListener('mouseup', () => {
+  window.addEventListener('mouseup', (e) => {
+    if (isDragging && dragDistance < 8 && e.target === zoomViewport) {
+      closeZoomModal();
+    }
     isDragging = false;
   });
 
-  // Touch Pinch & Pan on Mobile
+  // Touch Pinch & Pan on Mobile + Tap Outside Image to Close
   zoomViewport.addEventListener('touchstart', (e) => {
     if (e.touches.length === 1) {
       isDragging = true;
-      startX = e.touches[0].clientX - panX;
-      startY = e.touches[0].clientY - panY;
+      dragDistance = 0;
+      downX = e.touches[0].clientX;
+      downY = e.touches[0].clientY;
+      startX = downX - panX;
+      startY = downY - panY;
     } else if (e.touches.length === 2) {
+      dragDistance = 999;
       initialPinchDistance = Math.hypot(
         e.touches[0].clientX - e.touches[1].clientX,
         e.touches[0].clientY - e.touches[1].clientY
@@ -572,6 +587,7 @@
 
   zoomViewport.addEventListener('touchmove', (e) => {
     if (e.touches.length === 1 && isDragging) {
+      dragDistance = Math.hypot(e.touches[0].clientX - downX, e.touches[0].clientY - downY);
       panX = e.touches[0].clientX - startX;
       panY = e.touches[0].clientY - startY;
       updateZoomTransform();
@@ -587,7 +603,10 @@
     }
   });
 
-  zoomViewport.addEventListener('touchend', () => {
+  zoomViewport.addEventListener('touchend', (e) => {
+    if (isDragging && dragDistance < 8 && e.target === zoomViewport) {
+      closeZoomModal();
+    }
     isDragging = false;
     initialPinchDistance = null;
   });
