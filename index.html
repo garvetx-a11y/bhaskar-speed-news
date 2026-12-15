@@ -103,6 +103,19 @@
           </ul>
         </div>
       </div>
+
+      <!-- ML Feedback Rating Bar (✕ / ✓ / ✓✓) -->
+      <div class="feedback-section" id="feedbackSection">
+        <div class="feedback-header">
+          <span class="feedback-label">🧠 AI को ट्रेन करें:</span>
+          <button class="sync-feedback-btn" id="syncFeedbackBtn" title="रेटिंग्स GitHub/AI पर सेव करें">☁️ Sync (<span id="feedbackCount">0</span>)</button>
+        </div>
+        <div class="feedback-buttons">
+          <button class="fb-btn fb-cross" data-rating="cross" title="बिल्कुल काम की नहीं">✕ बेकार</button>
+          <button class="fb-btn fb-right" data-rating="right" title="ठीक है, काम की है">✓ ठीक है</button>
+          <button class="fb-btn fb-double" data-rating="double_right" title="बहुत ज़रूरी, इस पर ज़्यादा दम दो">✓✓ ज़्यादा दम दो</button>
+        </div>
+      </div>
     </article>
   </main>
 

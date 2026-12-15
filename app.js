@@ -243,6 +243,11 @@
     drawerList.querySelectorAll('.drawer-item').forEach((item, i) => {
       item.classList.toggle('active', i === currentIndex);
     });
+
+    // Update ML Feedback Buttons
+    if (typeof updateFeedbackUI === 'function') {
+      updateFeedbackUI(story);
+    }
   }
 
   // Audio Playback Engine
@@ -680,6 +685,116 @@
         '"': '&quot;'
       }[tag] || tag)
     );
+  }
+
+  // ========================================================================
+  // ML Feedback Engine (✕ / ✓ / ✓✓) & GitHub Sync
+  // ========================================================================
+  const FB_STORAGE_KEY = 'bhaskar_ml_feedback_v1';
+  const GH_PAT_KEY = 'bhaskar_gh_pat_v1';
+  const feedbackSection = document.getElementById('feedbackSection');
+  const syncFeedbackBtn = document.getElementById('syncFeedbackBtn');
+  const feedbackCountEl = document.getElementById('feedbackCount');
+
+  function loadFeedbackMap() {
+    try {
+      return JSON.parse(localStorage.getItem(FB_STORAGE_KEY) || '{}');
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function saveFeedbackMap(map) {
+    localStorage.setItem(FB_STORAGE_KEY, JSON.stringify(map));
+    if (feedbackCountEl) {
+      feedbackCountEl.textContent = Object.keys(map).length;
+    }
+  }
+
+  function updateFeedbackUI(story) {
+    if (!feedbackSection || !story) return;
+    const map = loadFeedbackMap();
+    const key = (story.headline || '').trim();
+    const currentRating = map[key] ? map[key].rating : null;
+    feedbackSection.querySelectorAll('.fb-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.rating === currentRating);
+    });
+    if (feedbackCountEl) {
+      feedbackCountEl.textContent = Object.keys(map).length;
+    }
+  }
+
+  if (feedbackSection) {
+    feedbackSection.querySelectorAll('.fb-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const story = stories[currentIndex];
+        if (!story) return;
+        const key = (story.headline || '').trim();
+        if (!key) return;
+        const map = loadFeedbackMap();
+        const rating = btn.dataset.rating;
+        if (map[key] && map[key].rating === rating) {
+          delete map[key];
+        } else {
+          map[key] = {
+            headline: key,
+            category: story.category || '',
+            page: story.page || '',
+            rating: rating,
+            date: currentDateEl ? currentDateEl.textContent : '',
+            ts: new Date().toISOString()
+          };
+        }
+        saveFeedbackMap(map);
+        updateFeedbackUI(story);
+      });
+    });
+  }
+
+  if (syncFeedbackBtn) {
+    syncFeedbackBtn.addEventListener('click', async () => {
+      const map = loadFeedbackMap();
+      const ratings = Object.values(map);
+      if (ratings.length === 0) {
+        alert('पहले कम से कम 1 खबर को ✕, ✓ या ✓✓ रेट करें।');
+        return;
+      }
+      let pat = localStorage.getItem(GH_PAT_KEY) || '';
+      if (!pat) {
+        pat = (prompt('GitHub Token (ghp_...) डालें (सिर्फ आपके फोन में सेव रहेगा):') || '').trim();
+        if (!pat) return;
+        localStorage.setItem(GH_PAT_KEY, pat);
+      }
+
+      syncFeedbackBtn.textContent = '⏳ Syncing...';
+      try {
+        const apiUrl = 'https://api.github.com/repos/garvetx-a11y/bhaskar-speed-news/contents/feedback.json';
+        let sha = null;
+        const getRes = await fetch(apiUrl, { headers: { Authorization: `Bearer ${pat}`, Accept: 'application/vnd.github+json' } });
+        if (getRes.ok) {
+          const existing = await getRes.json();
+          sha = existing.sha;
+        }
+        const payloadObj = { updated_at: new Date().toISOString(), total: ratings.length, ratings };
+        const contentB64 = btoa(unescape(encodeURIComponent(JSON.stringify(payloadObj, null, 2))));
+        const putBody = { message: `ML Feedback sync (${ratings.length} ratings)`, content: contentB64 };
+        if (sha) putBody.sha = sha;
+
+        const putRes = await fetch(apiUrl, {
+          method: 'PUT',
+          headers: { Authorization: `Bearer ${pat}`, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' },
+          body: JSON.stringify(putBody)
+        });
+        if (!putRes.ok) {
+          if (putRes.status === 401 || putRes.status === 403) localStorage.removeItem(GH_PAT_KEY);
+          throw new Error(`GitHub HTTP ${putRes.status}`);
+        }
+        syncFeedbackBtn.innerHTML = `✅ Synced (<span id="feedbackCount">${ratings.length}</span>)`;
+      } catch (err) {
+        alert('Sync error: ' + err.message);
+        syncFeedbackBtn.innerHTML = `☁️ Sync (<span id="feedbackCount">${ratings.length}</span>)`;
+      }
+    });
   }
 
   // Startup
