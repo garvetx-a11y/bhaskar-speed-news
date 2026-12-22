@@ -1,12 +1,11 @@
 /**
  * Dainik Bhaskar Superfast Speed News Player (दैनिक भास्कर स्पीड न्यूज़)
- * Native HTML5 DOM Audio Engine + Studio News Anchor MP3 Voiceovers
- * - Robust URL resolution (guarantees zero 404s on GitHub Pages or custom domains)
- * - Mobile AudioContext unmuting (routes audio to speakers even on silent mode)
- * - Synchronous auto-advance on story end (continuous mobile playback)
- * - 1.0x, 1.5x, 2.0x Dynamic Playback Speed
- * - Web Speech API & Visual Timer fallback
- * - Fullscreen Pinch & Pan Zoom for Authentic Newspaper Clippings
+ * - Single persistent HTML5 <audio> engine (zero Web Speech female-voice hijacks!)
+ * - Monotonic playbackToken prevents AbortError/race glitches during fast navigation
+ * - Media Session API + synchronous ended chaining for background / screen-off playback
+ * - Screen Wake Lock API keeps phone screen awake while playing or viewing clippings
+ * - Dual seekable progress bar (current story + overall edition progress)
+ * - Docked bottom ML Feedback bar (✕ / ✓ / ✓✓) + GitHub feedback.json Sync
  */
 
 (function () {
@@ -15,9 +14,17 @@
   // State
   let stories = [];
   let currentIndex = 0;
-  let currentSpeed = 1.5; // Default 1.5x speed
+  let currentSpeed = 1.5;
   let isPlaying = false;
-  let fallbackTimer = null;
+  let isSwitchingSource = false;
+  let isZoomOpen = false;
+  let playbackToken = 0;
+  let retryTimer = null;
+  let currentStoryRetried = false;
+  let consecutiveErrors = 0;
+  let wakeLock = null;
+  let preloadedUrls = new Set();
+  let lastPositionUpdateTs = 0;
 
   // DOM Elements
   const audioEl = document.getElementById('mainAudio');
@@ -31,8 +38,12 @@
   const voiceIndicator = document.getElementById('voiceIndicator');
   const voiceoverText = document.getElementById('voiceoverText');
   const pointsList = document.getElementById('pointsList');
-  const progressBarContainer = document.getElementById('progressBarContainer');
 
+  const storySeekTrack = document.getElementById('storySeekTrack');
+  const storyProgressFill = document.getElementById('storyProgressFill');
+  const editionProgressFill = document.getElementById('editionProgressFill');
+
+  const bottomDock = document.getElementById('bottomDock');
   const playPauseBtn = document.getElementById('playPauseBtn');
   const playIcon = document.getElementById('playIcon');
   const pauseIcon = document.getElementById('pauseIcon');
@@ -60,6 +71,13 @@
   // Speed Buttons
   const speedButtons = document.querySelectorAll('.speed-btn');
 
+  // ML Feedback Elements
+  const FB_STORAGE_KEY = 'bhaskar_ml_feedback_v1';
+  const GH_PAT_KEY = 'bhaskar_gh_pat_v1';
+  const feedbackSection = document.getElementById('feedbackSection');
+  const syncFeedbackBtn = document.getElementById('syncFeedbackBtn');
+  const feedbackCountEl = document.getElementById('feedbackCount');
+
   // Zoom Modal Pan & Pinch State
   let zoomScale = 1;
   let panX = 0;
@@ -67,43 +85,186 @@
   let isDragging = false;
   let startX = 0;
   let startY = 0;
+  let dragDistance = 0;
+  let downX = 0;
+  let downY = 0;
   let initialPinchDistance = null;
 
-  // Helper: Guarantees 100% correct absolute URL regardless of trailing slash
+  // Keep bottom padding matched exactly to the fixed bottom dock height
+  function syncDockHeight() {
+    if (!bottomDock) return;
+    const h = bottomDock.offsetHeight;
+    if (h > 0) {
+      document.documentElement.style.setProperty('--dock-height', h + 'px');
+    }
+  }
+  if (bottomDock) {
+    syncDockHeight();
+    if ('ResizeObserver' in window) {
+      new ResizeObserver(syncDockHeight).observe(bottomDock);
+    } else {
+      window.addEventListener('resize', syncDockHeight);
+    }
+  }
+
+  // Helper: Resolve asset URL safely for GitHub Pages and local testing
   function resolveAssetUrl(relPath) {
     if (!relPath) return '';
     if (relPath.startsWith('http://') || relPath.startsWith('https://')) return relPath;
 
     const loc = window.location;
-    // Extract base directory
     let dir = loc.pathname;
     if (!dir.endsWith('/')) {
       dir = dir.substring(0, dir.lastIndexOf('/') + 1);
     }
     if (!dir.endsWith('/')) dir += '/';
-
     return loc.origin + dir + relPath.replace(/^\//, '');
   }
 
-  // Mobile AudioContext Unmuter (essential for iPhone Safari & Android media sessions)
+  function guessImageMime(url) {
+    const u = (url || '').toLowerCase();
+    if (u.includes('.webp')) return 'image/webp';
+    if (u.includes('.png')) return 'image/png';
+    return 'image/jpeg';
+  }
+
+  // Unlock AudioContext on first user gesture (never blocks HTML5 audio)
   function unlockMobileAudio() {
     try {
-      const AudioContext = window.AudioContext || window.webkitAudioContext;
-      if (AudioContext) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) {
         if (!window.__audioContextInstance) {
-          window.__audioContextInstance = new AudioContext();
+          window.__audioContextInstance = new AC();
         }
         if (window.__audioContextInstance.state === 'suspended') {
-          window.__audioContextInstance.resume();
+          window.__audioContextInstance.resume().catch(() => {});
         }
       }
-    } catch (e) {
-      console.warn('AudioContext unlock:', e);
+    } catch (_) {}
+    // Ensure any stray browser speech synthesis stays silent
+    if ('speechSynthesis' in window) {
+      try { window.speechSynthesis.cancel(); } catch (_) {}
     }
   }
 
-  // Initialize Data (Aggressive cache-busting to guarantee latest founder briefing)
+  // ========================================================================
+  // Screen Wake Lock (keeps screen on while playing or reading zoomed clip)
+  // ========================================================================
+  async function updateWakeLock() {
+    const shouldHold = (isPlaying || isZoomOpen) && document.visibilityState === 'visible';
+    if (!('wakeLock' in navigator)) return;
+
+    if (shouldHold && !wakeLock) {
+      try {
+        wakeLock = await navigator.wakeLock.request('screen');
+        wakeLock.addEventListener('release', () => {
+          wakeLock = null;
+        });
+      } catch (_) {
+        wakeLock = null;
+      }
+    } else if (!shouldHold && wakeLock) {
+      try {
+        await wakeLock.release();
+      } catch (_) {}
+      wakeLock = null;
+    }
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      updateWakeLock();
+      // Sync play/pause UI if OS changed playback while backgrounded
+      if (!audioEl.paused !== isPlaying && !isSwitchingSource) {
+        isPlaying = !audioEl.paused;
+        updatePlayPauseUI(isPlaying);
+      }
+    }
+  });
+
+  // ========================================================================
+  // Media Session API (background audio + lock-screen notification controls)
+  // ========================================================================
+  function updateMediaSessionMetadata(story) {
+    if (!('mediaSession' in navigator) || !story) return;
+    try {
+      const artwork = [];
+      if (story.clipping_url) {
+        const artUrl = resolveAssetUrl(story.clipping_url);
+        artwork.push({ src: artUrl, sizes: '512x512', type: guessImageMime(artUrl) });
+      }
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: story.headline || 'दैनिक भास्कर स्पीड न्यूज़',
+        artist: story.category || 'स्पीड न्यूज़',
+        album: (currentDateEl && currentDateEl.textContent) ? currentDateEl.textContent : 'उज्जैन संस्करण',
+        artwork
+      });
+    } catch (_) {}
+  }
+
+  function updateMediaSessionState() {
+    if (!('mediaSession' in navigator)) return;
+    try {
+      navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+    } catch (_) {}
+  }
+
+  function updateMediaSessionPosition() {
+    if (!('mediaSession' in navigator) || !navigator.mediaSession.setPositionState) return;
+    const now = Date.now();
+    if (now - lastPositionUpdateTs < 800) return;
+    lastPositionUpdateTs = now;
+    try {
+      if (isFinite(audioEl.duration) && audioEl.duration > 0) {
+        navigator.mediaSession.setPositionState({
+          duration: audioEl.duration,
+          playbackRate: Math.max(0.5, Math.min(4, audioEl.playbackRate || currentSpeed)),
+          position: Math.min(audioEl.duration, Math.max(0, audioEl.currentTime || 0))
+        });
+      }
+    } catch (_) {}
+  }
+
+  function initMediaSessionHandlers() {
+    if (!('mediaSession' in navigator)) return;
+    const safeSet = (action, handler) => {
+      try { navigator.mediaSession.setActionHandler(action, handler); } catch (_) {}
+    };
+    safeSet('play', () => playCurrentAudio());
+    safeSet('pause', () => pauseAudio());
+    safeSet('stop', () => pauseAudio());
+    safeSet('previoustrack', () => {
+      if (currentIndex > 0) goToStory(currentIndex - 1, true, { isAutoAdvance: true });
+    });
+    safeSet('nexttrack', () => {
+      if (currentIndex < stories.length - 1) goToStory(currentIndex + 1, true, { isAutoAdvance: true });
+    });
+    safeSet('seekto', (details) => {
+      if (details && typeof details.seekTime === 'number' && isFinite(audioEl.duration)) {
+        audioEl.currentTime = Math.max(0, Math.min(audioEl.duration, details.seekTime));
+        updateMediaSessionPosition();
+      }
+    });
+  }
+
+  // Pre-fetch next story MP3 into browser HTTP cache for gapless screen-off advance
+  function preloadNextAudio(idx) {
+    if (idx < 0 || idx >= stories.length) return;
+    const st = stories[idx];
+    if (!st || !st.audio_url) return;
+    const url = resolveAssetUrl(st.audio_url);
+    if (!url || preloadedUrls.has(url)) return;
+    preloadedUrls.add(url);
+    fetch(url, { priority: 'low' }).catch(() => {
+      preloadedUrls.delete(url);
+    });
+  }
+
+  // ========================================================================
+  // Data Loading
+  // ========================================================================
   function initData() {
+    initMediaSessionHandlers();
     fetch('data.json?t=' + Date.now(), { cache: 'no-store' })
       .then(r => {
         if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -127,86 +288,156 @@
     stories = data.stories || [];
     if (stories.length === 0) {
       newsHeadline.textContent = 'आज का स्पीड न्यूज़ बुलेटिन तैयार हो रहा है...';
+      updateNavButtons();
       return;
     }
 
     totalStoriesBadge.textContent = stories.length;
-    buildProgressSegments();
     buildPlaylistDrawer();
-    renderStory(0);
+    goToStory(0, false, { isAutoAdvance: true });
+    preloadNextAudio(1);
+    syncDockHeight();
   }
 
-  // Build Progress Segments
-  function buildProgressSegments() {
-    progressBarContainer.innerHTML = '';
-    stories.forEach((_, idx) => {
-      const seg = document.createElement('div');
-      seg.className = 'progress-segment';
-      seg.dataset.index = idx;
-      const inner = document.createElement('div');
-      inner.className = 'progress-segment-inner';
-      seg.appendChild(inner);
+  // ========================================================================
+  // ML Feedback Helpers (✕ / ✓ / ✓✓)
+  // ========================================================================
+  function loadFeedbackMap() {
+    try {
+      return JSON.parse(localStorage.getItem(FB_STORAGE_KEY) || '{}');
+    } catch (_) {
+      return {};
+    }
+  }
 
-      seg.addEventListener('click', () => {
-        unlockMobileAudio();
-        jumpToStory(idx);
-        if (isPlaying) startAudio();
-      });
-      progressBarContainer.appendChild(seg);
+  function saveFeedbackMap(map) {
+    localStorage.setItem(FB_STORAGE_KEY, JSON.stringify(map));
+    if (feedbackCountEl) {
+      feedbackCountEl.textContent = Object.keys(map).length;
+    }
+  }
+
+  function ratingSymbol(rating) {
+    if (rating === 'cross') return '✕';
+    if (rating === 'right') return '✓';
+    if (rating === 'double_right') return '✓✓';
+    return '';
+  }
+
+  function updateFeedbackUI(story) {
+    if (!feedbackSection || !story) return;
+    const map = loadFeedbackMap();
+    const key = (story.headline || '').trim();
+    const currentRating = map[key] ? map[key].rating : null;
+    feedbackSection.querySelectorAll('.fb-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.rating === currentRating);
     });
+    if (feedbackCountEl) {
+      feedbackCountEl.textContent = Object.keys(map).length;
+    }
   }
 
-  // Build Playlist Drawer
+  function updateDrawerRatingBadge(idx) {
+    const item = drawerList.children[idx];
+    const story = stories[idx];
+    if (!item || !story) return;
+    const map = loadFeedbackMap();
+    const key = (story.headline || '').trim();
+    const rating = map[key] ? map[key].rating : null;
+    let badge = item.querySelector('.drawer-item-rating');
+    if (rating) {
+      if (!badge) {
+        badge = document.createElement('span');
+        item.appendChild(badge);
+      }
+      badge.className = 'drawer-item-rating ' + rating;
+      badge.textContent = ratingSymbol(rating);
+    } else if (badge) {
+      badge.remove();
+    }
+  }
+
+  // ========================================================================
+  // Playlist Drawer
+  // ========================================================================
   function buildPlaylistDrawer() {
     drawerList.innerHTML = '';
+    const map = loadFeedbackMap();
     stories.forEach((story, idx) => {
       const item = document.createElement('div');
       item.className = `drawer-item ${idx === currentIndex ? 'active' : ''}`;
       item.dataset.index = idx;
+      const key = (story.headline || '').trim();
+      const rating = map[key] ? map[key].rating : null;
+      const badgeHtml = rating
+        ? `<span class="drawer-item-rating ${rating}">${ratingSymbol(rating)}</span>`
+        : '';
+
       item.innerHTML = `
         <div class="drawer-item-idx">${idx + 1}</div>
         <div class="drawer-item-body">
           <div class="drawer-item-cat">${escapeHtml(story.category || 'न्यूज़')}</div>
           <div class="drawer-item-title">${escapeHtml(story.headline || '')}</div>
         </div>
+        ${badgeHtml}
       `;
       item.addEventListener('click', () => {
         unlockMobileAudio();
         closeDrawer();
-        jumpToStory(idx);
-        startAudio();
+        goToStory(idx, true);
       });
       drawerList.appendChild(item);
     });
   }
 
-  // Render Story
-  function renderStory(index) {
-    if (index < 0 || index >= stories.length) return;
-    currentIndex = index;
-    const story = stories[index];
-
-    // Clear fallback timer
-    if (fallbackTimer) {
-      clearInterval(fallbackTimer);
-      fallbackTimer = null;
+  function openDrawer() {
+    playlistDrawer.classList.remove('hidden');
+    drawerBackdrop.classList.remove('hidden');
+    const active = drawerList.querySelector('.drawer-item.active');
+    if (active) {
+      requestAnimationFrame(() => {
+        active.scrollIntoView({ block: 'center', behavior: 'instant' });
+      });
     }
+  }
 
-    // Meta
+  function closeDrawer() {
+    playlistDrawer.classList.add('hidden');
+    drawerBackdrop.classList.add('hidden');
+  }
+
+  // ========================================================================
+  // Rendering & Navigation
+  // ========================================================================
+  function updateNavButtons() {
+    if (prevBtn) prevBtn.disabled = stories.length === 0 || currentIndex <= 0;
+    if (nextBtn) nextBtn.disabled = stories.length === 0 || currentIndex >= stories.length - 1;
+  }
+
+  function updateEditionProgress() {
+    if (!editionProgressFill || stories.length === 0) return;
+    const pct = ((currentIndex + 1) / stories.length) * 100;
+    editionProgressFill.style.width = pct + '%';
+  }
+
+  function renderStoryUI(index, scrollToTop) {
+    const story = stories[index];
+    if (!story) return;
+
+    currentIndex = index;
     categoryBadge.textContent = story.category || '⚡ स्पीड न्यूज़';
     storyCounter.textContent = `${index + 1} / ${stories.length}`;
     newsHeadline.textContent = story.headline || '';
     voiceoverText.textContent = story.voiceover || '';
 
-    // Newspaper Clipping Image (Using Absolute URL)
     if (story.clipping_url) {
       clippingImg.src = resolveAssetUrl(story.clipping_url);
       clippingFrame.classList.remove('hidden');
     } else {
+      clippingImg.src = '';
       clippingFrame.classList.add('hidden');
     }
 
-    // Key points
     pointsList.innerHTML = '';
     if (story.key_points && story.key_points.length > 0) {
       story.key_points.forEach(pt => {
@@ -216,226 +447,264 @@
       });
     }
 
-    // Set Audio Source with Absolute URL
-    if (story.audio_url) {
-      const absAudioUrl = resolveAssetUrl(story.audio_url);
-      audioEl.src = absAudioUrl;
-      audioEl.load();
-    }
+    if (storyProgressFill) storyProgressFill.style.width = '0%';
+    updateEditionProgress();
+    updateNavButtons();
 
-    // Update Progress Segments
-    const segments = progressBarContainer.querySelectorAll('.progress-segment');
-    segments.forEach((seg, i) => {
-      const inner = seg.querySelector('.progress-segment-inner');
-      if (i < currentIndex) {
-        seg.classList.add('completed');
-        inner.style.width = '100%';
-      } else if (i === currentIndex) {
-        seg.classList.remove('completed');
-        inner.style.width = '0%';
-      } else {
-        seg.classList.remove('completed');
-        inner.style.width = '0%';
-      }
-    });
-
-    // Update Drawer Active Item
     drawerList.querySelectorAll('.drawer-item').forEach((item, i) => {
       item.classList.toggle('active', i === currentIndex);
     });
 
-    // Update ML Feedback Buttons
-    if (typeof updateFeedbackUI === 'function') {
-      updateFeedbackUI(story);
+    updateFeedbackUI(story);
+    updateMediaSessionMetadata(story);
+
+    if (scrollToTop && document.visibilityState === 'visible') {
+      try {
+        window.scrollTo({ top: 0, behavior: 'instant' });
+      } catch (_) {
+        window.scrollTo(0, 0);
+      }
     }
   }
 
-  // Audio Playback Engine
-  function startAudio() {
-    unlockMobileAudio();
-    isPlaying = true;
-    updatePlayPauseUI(true);
-
-    const story = stories[currentIndex];
-    if (!story) return;
-
-    const absAudioUrl = resolveAssetUrl(story.audio_url);
-    if (!audioEl.src || !audioEl.src.includes(story.audio_url)) {
-      audioEl.src = absAudioUrl;
+  function clearRetryTimer() {
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
     }
-
-    // Attempt playback
-    const playPromise = audioEl.play();
-    if (playPromise !== undefined) {
-      playPromise.then(() => {
-        // Safe to set playback rate once playback has actively initiated
-        try { audioEl.playbackRate = currentSpeed; } catch(e) {}
-        voiceIndicator.classList.add('speaking');
-      }).catch(err => {
-        console.warn('HTML5 Audio play failed, falling back to Web Speech:', err);
-        tryWebSpeech(story);
-      });
-    }
-  }
-
-  function pauseAudio() {
-    isPlaying = false;
-    audioEl.pause();
-    updatePlayPauseUI(false);
-    voiceIndicator.classList.remove('speaking');
-    if (fallbackTimer) {
-      clearInterval(fallbackTimer);
-      fallbackTimer = null;
-    }
-    if ('speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
-  }
-
-  function togglePlayPause() {
-    unlockMobileAudio();
-    if (isPlaying) {
-      pauseAudio();
-    } else {
-      startAudio();
-    }
-  }
-
-  function jumpToStory(idx) {
-    if (fallbackTimer) {
-      clearInterval(fallbackTimer);
-      fallbackTimer = null;
-    }
-    if ('speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
-    audioEl.pause();
-    renderStory(idx);
   }
 
   function updatePlayPauseUI(playing) {
     if (playing) {
       playIcon.classList.add('hidden');
       pauseIcon.classList.remove('hidden');
+      voiceIndicator.classList.add('speaking');
     } else {
       playIcon.classList.remove('hidden');
       pauseIcon.classList.add('hidden');
+      voiceIndicator.classList.remove('speaking');
     }
+    updateMediaSessionState();
+    updateWakeLock();
   }
 
-  // Synchronous Auto-Advance Handler (Crucial for Continuous Mobile Playback)
-  function handleStoryEnd() {
-    const activeSeg = progressBarContainer.children[currentIndex];
-    if (activeSeg) {
-      const inner = activeSeg.querySelector('.progress-segment-inner');
-      if (inner) inner.style.width = '100%';
-      activeSeg.classList.add('completed');
+  // Single authoritative story transition (keeps background audio session alive!)
+  function goToStory(index, shouldPlay, opts) {
+    if (index < 0 || index >= stories.length) return;
+    const isAutoAdvance = Boolean(opts && opts.isAutoAdvance);
+
+    playbackToken += 1;
+    const myToken = playbackToken;
+    clearRetryTimer();
+    currentStoryRetried = false;
+    if (!isAutoAdvance) consecutiveErrors = 0;
+
+    if ('speechSynthesis' in window) {
+      try { window.speechSynthesis.cancel(); } catch (_) {}
     }
 
-    if (currentIndex < stories.length - 1) {
-      // Synchronous chained playback
-      const nextIdx = currentIndex + 1;
-      jumpToStory(nextIdx);
-      if (isPlaying) {
-        startAudio();
-      }
-    } else {
-      // Finished all stories
+    const story = stories[index];
+    renderStoryUI(index, !isAutoAdvance);
+
+    const absAudioUrl = story.audio_url ? resolveAssetUrl(story.audio_url) : '';
+    if (!absAudioUrl) {
       isPlaying = false;
       updatePlayPauseUI(false);
-      voiceIndicator.classList.remove('speaking');
-    }
-  }
-
-  // Audio Event Listeners
-  audioEl.addEventListener('play', () => {
-    isPlaying = true;
-    updatePlayPauseUI(true);
-    voiceIndicator.classList.add('speaking');
-    try { audioEl.playbackRate = currentSpeed; } catch(e) {}
-  });
-
-  audioEl.addEventListener('pause', () => {
-    if (!audioEl.seeking) {
-      voiceIndicator.classList.remove('speaking');
-    }
-  });
-
-  audioEl.addEventListener('timeupdate', () => {
-    if (!audioEl.duration) return;
-    const activeSeg = progressBarContainer.children[currentIndex];
-    if (activeSeg) {
-      const inner = activeSeg.querySelector('.progress-segment-inner');
-      if (inner) {
-        const pct = (audioEl.currentTime / audioEl.duration) * 100;
-        inner.style.width = pct + '%';
-      }
-    }
-  });
-
-  audioEl.addEventListener('ended', handleStoryEnd);
-
-  audioEl.addEventListener('error', (e) => {
-    console.warn('Audio element error on index', currentIndex, e);
-    const story = stories[currentIndex];
-    if (story) tryWebSpeech(story);
-  });
-
-  // Fallback Engine 1: Web Speech API
-  function tryWebSpeech(story) {
-    if (!('speechSynthesis' in window)) {
-      runVisualTimerFallback(story);
       return;
     }
 
-    window.speechSynthesis.cancel();
-    const textToSpeak = `${story.headline}। ${story.voiceover}`;
-    const utterance = new SpeechSynthesisUtterance(textToSpeak);
-    utterance.lang = 'hi-IN';
-    utterance.rate = currentSpeed;
+    preloadNextAudio(index + 1);
 
-    utterance.onstart = () => {
-      voiceIndicator.classList.add('speaking');
-    };
-
-    utterance.onend = () => {
-      voiceIndicator.classList.remove('speaking');
-      handleStoryEnd();
-    };
-
-    utterance.onerror = () => {
-      voiceIndicator.classList.remove('speaking');
-      runVisualTimerFallback(story);
-    };
-
-    window.speechSynthesis.speak(utterance);
+    if (shouldPlay) {
+      isPlaying = true;
+      updatePlayPauseUI(true);
+      isSwitchingSource = true;
+      // Directly replace src and call play() synchronously (no intermediate pause/load!)
+      audioEl.src = absAudioUrl;
+      audioEl.defaultPlaybackRate = currentSpeed;
+      audioEl.playbackRate = currentSpeed;
+      invokePlay(myToken, absAudioUrl);
+      isSwitchingSource = false;
+    } else {
+      isPlaying = false;
+      isSwitchingSource = true;
+      audioEl.pause();
+      audioEl.src = absAudioUrl;
+      try { audioEl.currentTime = 0; } catch (_) {}
+      isSwitchingSource = false;
+      updatePlayPauseUI(false);
+    }
   }
 
-  // Fallback Engine 2: Visual Progress Timer (Guarantees zero-freeze)
-  function runVisualTimerFallback(story) {
-    if (fallbackTimer) clearInterval(fallbackTimer);
-    voiceIndicator.classList.add('speaking');
+  function playCurrentAudio() {
+    if (stories.length === 0) return;
+    unlockMobileAudio();
+    const story = stories[currentIndex];
+    if (!story || !story.audio_url) return;
 
-    const activeSeg = progressBarContainer.children[currentIndex];
-    const innerBar = activeSeg ? activeSeg.querySelector('.progress-segment-inner') : null;
-    let pct = 0;
-    const durationMs = 8000 / currentSpeed;
-    const stepMs = 50;
+    playbackToken += 1;
+    const myToken = playbackToken;
+    clearRetryTimer();
+    currentStoryRetried = false;
+    consecutiveErrors = 0;
 
-    fallbackTimer = setInterval(() => {
-      if (!isPlaying) {
-        clearInterval(fallbackTimer);
-        return;
-      }
-      pct += (stepMs / durationMs) * 100;
-      if (innerBar) innerBar.style.width = Math.min(100, pct) + '%';
-      if (pct >= 100) {
-        clearInterval(fallbackTimer);
-        fallbackTimer = null;
-        voiceIndicator.classList.remove('speaking');
-        handleStoryEnd();
-      }
-    }, stepMs);
+    const absAudioUrl = resolveAssetUrl(story.audio_url);
+    if (!audioEl.src || !audioEl.src.includes(story.audio_url)) {
+      isSwitchingSource = true;
+      audioEl.src = absAudioUrl;
+      isSwitchingSource = false;
+    }
+
+    isPlaying = true;
+    updatePlayPauseUI(true);
+    audioEl.defaultPlaybackRate = currentSpeed;
+    audioEl.playbackRate = currentSpeed;
+    invokePlay(myToken, absAudioUrl);
+    preloadNextAudio(currentIndex + 1);
+  }
+
+  function invokePlay(myToken, absAudioUrl) {
+    let playPromise;
+    try {
+      playPromise = audioEl.play();
+    } catch (err) {
+      handlePlayFailure(err, myToken, absAudioUrl);
+      return;
+    }
+    if (playPromise && typeof playPromise.then === 'function') {
+      playPromise.then(() => {
+        if (myToken !== playbackToken) return;
+        consecutiveErrors = 0;
+        try { audioEl.playbackRate = currentSpeed; } catch (_) {}
+        updatePlayPauseUI(true);
+      }).catch(err => {
+        handlePlayFailure(err, myToken, absAudioUrl);
+      });
+    }
+  }
+
+  function handlePlayFailure(err, myToken, absAudioUrl) {
+    // Ignore stale promises from earlier navigations
+    if (myToken !== playbackToken) return;
+    // Ignore AbortError caused by rapid Next/Prev/Drawer switching
+    if (err && err.name === 'AbortError') return;
+    // Browser autoplay restriction: show paused state so user can tap Play
+    if (err && err.name === 'NotAllowedError') {
+      isPlaying = false;
+      updatePlayPauseUI(false);
+      return;
+    }
+    // Network/decode error: retry the MP3 cleanly (NEVER switch to female Web Speech!)
+    scheduleAudioRetryOrSkip(myToken, absAudioUrl);
+  }
+
+  function scheduleAudioRetryOrSkip(myToken, absAudioUrl) {
+    if (myToken !== playbackToken || !isPlaying) return;
+    clearRetryTimer();
+    if (!currentStoryRetried && absAudioUrl) {
+      currentStoryRetried = true;
+      retryTimer = setTimeout(() => {
+        if (myToken !== playbackToken || !isPlaying) return;
+        const sep = absAudioUrl.includes('?') ? '&' : '?';
+        isSwitchingSource = true;
+        audioEl.src = absAudioUrl + sep + 'r=' + Date.now();
+        audioEl.playbackRate = currentSpeed;
+        invokePlay(myToken, absAudioUrl);
+        isSwitchingSource = false;
+      }, 700);
+      return;
+    }
+
+    consecutiveErrors += 1;
+    if (consecutiveErrors < 3 && currentIndex < stories.length - 1) {
+      goToStory(currentIndex + 1, true, { isAutoAdvance: true });
+    } else {
+      isPlaying = false;
+      updatePlayPauseUI(false);
+    }
+  }
+
+  function pauseAudio() {
+    playbackToken += 1;
+    clearRetryTimer();
+    isPlaying = false;
+    audioEl.pause();
+    if ('speechSynthesis' in window) {
+      try { window.speechSynthesis.cancel(); } catch (_) {}
+    }
+    updatePlayPauseUI(false);
+  }
+
+  function togglePlayPause() {
+    if (stories.length === 0) return;
+    unlockMobileAudio();
+    if (isPlaying) {
+      pauseAudio();
+    } else {
+      playCurrentAudio();
+    }
+  }
+
+  // ========================================================================
+  // Audio Element Event Listeners
+  // ========================================================================
+  audioEl.addEventListener('play', () => {
+    if (isSwitchingSource) return;
+    isPlaying = true;
+    try { audioEl.playbackRate = currentSpeed; } catch (_) {}
+    updatePlayPauseUI(true);
+  });
+
+  audioEl.addEventListener('pause', () => {
+    // Only reflect OS/headset pause when we are NOT mid-track-switch or seeking
+    if (isSwitchingSource || audioEl.seeking || audioEl.ended) return;
+    if (isPlaying) {
+      isPlaying = false;
+      updatePlayPauseUI(false);
+    }
+  });
+
+  audioEl.addEventListener('loadedmetadata', () => {
+    try { audioEl.playbackRate = currentSpeed; } catch (_) {}
+    updateMediaSessionPosition();
+  });
+
+  audioEl.addEventListener('timeupdate', () => {
+    if (!isFinite(audioEl.duration) || audioEl.duration <= 0) return;
+    const pct = Math.min(100, Math.max(0, (audioEl.currentTime / audioEl.duration) * 100));
+    if (storyProgressFill) storyProgressFill.style.width = pct + '%';
+    updateMediaSessionPosition();
+  });
+
+  // Synchronous auto-advance inside ended keeps background/screen-off audio alive
+  audioEl.addEventListener('ended', () => {
+    if (isSwitchingSource) return;
+    if (storyProgressFill) storyProgressFill.style.width = '100%';
+    if (currentIndex < stories.length - 1) {
+      goToStory(currentIndex + 1, true, { isAutoAdvance: true });
+    } else {
+      isPlaying = false;
+      updatePlayPauseUI(false);
+    }
+  });
+
+  audioEl.addEventListener('error', () => {
+    if (isSwitchingSource || !audioEl.getAttribute('src') || !isPlaying) return;
+    const story = stories[currentIndex];
+    const absAudioUrl = story && story.audio_url ? resolveAssetUrl(story.audio_url) : '';
+    scheduleAudioRetryOrSkip(playbackToken, absAudioUrl);
+  });
+
+  // Seek by tapping/clicking the story progress bar
+  if (storySeekTrack) {
+    storySeekTrack.addEventListener('click', (e) => {
+      if (!isFinite(audioEl.duration) || audioEl.duration <= 0) return;
+      const rect = storySeekTrack.getBoundingClientRect();
+      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      audioEl.currentTime = ratio * audioEl.duration;
+      if (storyProgressFill) storyProgressFill.style.width = (ratio * 100) + '%';
+      updateMediaSessionPosition();
+    });
   }
 
   // Speed Selector Buttons (1.0x, 1.5x, 2.0x)
@@ -444,32 +713,37 @@
       speedButtons.forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
       currentSpeed = parseFloat(btn.dataset.speed) || 1.5;
-      try { audioEl.playbackRate = currentSpeed; } catch(e) {}
+      audioEl.defaultPlaybackRate = currentSpeed;
+      try { audioEl.playbackRate = currentSpeed; } catch (_) {}
+      updateMediaSessionPosition();
     });
   });
 
-  // Controls
+  // Bottom Navigation Controls
   playPauseBtn.addEventListener('click', togglePlayPause);
 
   prevBtn.addEventListener('click', () => {
     unlockMobileAudio();
     if (currentIndex > 0) {
-      const wasPlaying = isPlaying;
-      jumpToStory(currentIndex - 1);
-      if (wasPlaying) startAudio();
+      goToStory(currentIndex - 1, isPlaying);
     }
   });
 
   nextBtn.addEventListener('click', () => {
     unlockMobileAudio();
     if (currentIndex < stories.length - 1) {
-      const wasPlaying = isPlaying;
-      jumpToStory(currentIndex + 1);
-      if (wasPlaying) startAudio();
+      goToStory(currentIndex + 1, isPlaying);
     }
   });
 
-  // Zoom Lightbox Handlers
+  // Drawer Handlers
+  playlistToggleBtn.addEventListener('click', openDrawer);
+  drawerCloseBtn.addEventListener('click', closeDrawer);
+  drawerBackdrop.addEventListener('click', closeDrawer);
+
+  // ========================================================================
+  // Zoom Lightbox Handlers (with Outside Click/Tap to Close)
+  // ========================================================================
   function openZoomModal() {
     const story = stories[currentIndex];
     if (!story || !story.clipping_url) return;
@@ -481,10 +755,14 @@
     panY = 0;
     updateZoomTransform();
     zoomModal.classList.remove('hidden');
+    isZoomOpen = true;
+    updateWakeLock();
   }
 
   function closeZoomModal() {
     zoomModal.classList.add('hidden');
+    isZoomOpen = false;
+    updateWakeLock();
   }
 
   function updateZoomTransform() {
@@ -528,7 +806,6 @@
     });
   }
 
-  // Mouse Wheel Zoom
   zoomViewport.addEventListener('wheel', (e) => {
     e.preventDefault();
     const delta = e.deltaY < 0 ? 0.2 : -0.2;
@@ -536,11 +813,6 @@
     updateZoomTransform();
   }, { passive: false });
 
-  let dragDistance = 0;
-  let downX = 0;
-  let downY = 0;
-
-  // Mouse Drag Pan & Outside Click to Close
   zoomViewport.addEventListener('mousedown', (e) => {
     if (e.target !== zoomCloseBtn) {
       isDragging = true;
@@ -567,7 +839,6 @@
     isDragging = false;
   });
 
-  // Touch Pinch & Pan on Mobile + Tap Outside Image to Close
   zoomViewport.addEventListener('touchstart', (e) => {
     if (e.touches.length === 1) {
       isDragging = true;
@@ -583,7 +854,7 @@
         e.touches[0].clientY - e.touches[1].clientY
       );
     }
-  });
+  }, { passive: true });
 
   zoomViewport.addEventListener('touchmove', (e) => {
     if (e.touches.length === 1 && isDragging) {
@@ -601,7 +872,7 @@
       initialPinchDistance = currentDist;
       updateZoomTransform();
     }
-  });
+  }, { passive: true });
 
   zoomViewport.addEventListener('touchend', (e) => {
     if (isDragging && dragDistance < 8 && e.target === zoomViewport) {
@@ -613,29 +884,15 @@
 
   clippingFrame.addEventListener('click', openZoomModal);
 
-  // Drawer Toggle Handlers
-  function openDrawer() {
-    playlistDrawer.classList.remove('hidden');
-    drawerBackdrop.classList.remove('hidden');
-  }
-
-  function closeDrawer() {
-    playlistDrawer.classList.add('hidden');
-    drawerBackdrop.classList.add('hidden');
-  }
-
-  playlistToggleBtn.addEventListener('click', openDrawer);
-  drawerCloseBtn.addEventListener('click', closeDrawer);
-  drawerBackdrop.addEventListener('click', closeDrawer);
-
+  // ========================================================================
   // Keyboard Shortcuts
+  // ========================================================================
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       closeZoomModal();
       closeDrawer();
       return;
     }
-
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
 
     if (e.code === 'Space') {
@@ -644,105 +901,56 @@
     } else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
       e.preventDefault();
       unlockMobileAudio();
-      if (currentIndex < stories.length - 1) {
-        const wasPlaying = isPlaying;
-        jumpToStory(currentIndex + 1);
-        if (wasPlaying) startAudio();
-      }
+      if (currentIndex < stories.length - 1) goToStory(currentIndex + 1, isPlaying);
     } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
       e.preventDefault();
       unlockMobileAudio();
-      if (currentIndex > 0) {
-        const wasPlaying = isPlaying;
-        jumpToStory(currentIndex - 1);
-        if (wasPlaying) startAudio();
-      }
+      if (currentIndex > 0) goToStory(currentIndex - 1, isPlaying);
     } else if (e.key.toLowerCase() === 'z') {
       openZoomModal();
     }
   });
 
-  // Touch Swipe on News Card
-  let touchStartX = 0;
-  let touchEndX = 0;
+  // ========================================================================
+  // Touch Swipe Navigation on News Card (ignores vertical scroll & buttons)
+  // ========================================================================
+  let swipeStartX = 0;
+  let swipeStartY = 0;
+  let swipeAllowed = false;
 
   newsCard.addEventListener('touchstart', (e) => {
-    touchStartX = e.changedTouches[0].screenX;
+    if (e.touches.length !== 1) {
+      swipeAllowed = false;
+      return;
+    }
+    const target = e.target;
+    if (target.closest('button, a, input, .clipping-frame, .feedback-section')) {
+      swipeAllowed = false;
+      return;
+    }
+    swipeAllowed = true;
+    swipeStartX = e.touches[0].clientX;
+    swipeStartY = e.touches[0].clientY;
   }, { passive: true });
 
   newsCard.addEventListener('touchend', (e) => {
-    touchEndX = e.changedTouches[0].screenX;
-    handleSwipe();
-  }, { passive: true });
-
-  function handleSwipe() {
-    const diff = touchEndX - touchStartX;
-    if (Math.abs(diff) > 60) {
+    if (!swipeAllowed || e.changedTouches.length !== 1) return;
+    swipeAllowed = false;
+    const diffX = e.changedTouches[0].clientX - swipeStartX;
+    const diffY = e.changedTouches[0].clientY - swipeStartY;
+    if (Math.abs(diffX) > 65 && Math.abs(diffX) > Math.abs(diffY) * 1.5) {
       unlockMobileAudio();
-      const wasPlaying = isPlaying;
-      if (diff < 0) {
-        if (currentIndex < stories.length - 1) {
-          jumpToStory(currentIndex + 1);
-          if (wasPlaying) startAudio();
-        }
-      } else {
-        if (currentIndex > 0) {
-          jumpToStory(currentIndex - 1);
-          if (wasPlaying) startAudio();
-        }
+      if (diffX < 0 && currentIndex < stories.length - 1) {
+        goToStory(currentIndex + 1, isPlaying);
+      } else if (diffX > 0 && currentIndex > 0) {
+        goToStory(currentIndex - 1, isPlaying);
       }
     }
-  }
-
-  function escapeHtml(str) {
-    return str.replace(/[&<>'"]/g, 
-      tag => ({
-        '&': '&amp;',
-        '<': '&lt;',
-        '>': '&gt;',
-        "'": '&#39;',
-        '"': '&quot;'
-      }[tag] || tag)
-    );
-  }
+  }, { passive: true });
 
   // ========================================================================
-  // ML Feedback Engine (✕ / ✓ / ✓✓) & GitHub Sync
+  // Docked ML Feedback Handlers (✕ / ✓ / ✓✓) & GitHub Sync
   // ========================================================================
-  const FB_STORAGE_KEY = 'bhaskar_ml_feedback_v1';
-  const GH_PAT_KEY = 'bhaskar_gh_pat_v1';
-  const feedbackSection = document.getElementById('feedbackSection');
-  const syncFeedbackBtn = document.getElementById('syncFeedbackBtn');
-  const feedbackCountEl = document.getElementById('feedbackCount');
-
-  function loadFeedbackMap() {
-    try {
-      return JSON.parse(localStorage.getItem(FB_STORAGE_KEY) || '{}');
-    } catch (e) {
-      return {};
-    }
-  }
-
-  function saveFeedbackMap(map) {
-    localStorage.setItem(FB_STORAGE_KEY, JSON.stringify(map));
-    if (feedbackCountEl) {
-      feedbackCountEl.textContent = Object.keys(map).length;
-    }
-  }
-
-  function updateFeedbackUI(story) {
-    if (!feedbackSection || !story) return;
-    const map = loadFeedbackMap();
-    const key = (story.headline || '').trim();
-    const currentRating = map[key] ? map[key].rating : null;
-    feedbackSection.querySelectorAll('.fb-btn').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.rating === currentRating);
-    });
-    if (feedbackCountEl) {
-      feedbackCountEl.textContent = Object.keys(map).length;
-    }
-  }
-
   if (feedbackSection) {
     feedbackSection.querySelectorAll('.fb-btn').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -766,6 +974,7 @@
         }
         saveFeedbackMap(map);
         updateFeedbackUI(story);
+        updateDrawerRatingBadge(currentIndex);
       });
     });
   }
@@ -814,6 +1023,16 @@
         syncFeedbackBtn.innerHTML = `☁️ Sync (<span id="feedbackCount">${ratings.length}</span>)`;
       }
     });
+  }
+
+  function escapeHtml(str) {
+    return String(str).replace(/[&<>'"]/g, tag => ({
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      "'": '&#39;',
+      '"': '&quot;'
+    }[tag] || tag));
   }
 
   // Startup
