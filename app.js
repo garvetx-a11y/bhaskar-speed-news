@@ -19,6 +19,7 @@
   let isSwitchingSource = false;
   let isZoomOpen = false;
   let playbackToken = 0;
+  let awaitingPlayToken = 0;
   let retryTimer = null;
   let currentStoryRetried = false;
   let consecutiveErrors = 0;
@@ -76,7 +77,6 @@
   const GH_PAT_KEY = 'bhaskar_gh_pat_v1';
   const feedbackSection = document.getElementById('feedbackSection');
   const syncFeedbackBtn = document.getElementById('syncFeedbackBtn');
-  const feedbackCountEl = document.getElementById('feedbackCount');
 
   // Zoom Modal Pan & Pinch State
   let zoomScale = 1;
@@ -312,8 +312,9 @@
 
   function saveFeedbackMap(map) {
     localStorage.setItem(FB_STORAGE_KEY, JSON.stringify(map));
-    if (feedbackCountEl) {
-      feedbackCountEl.textContent = Object.keys(map).length;
+    const countEl = document.getElementById('feedbackCount');
+    if (countEl) {
+      countEl.textContent = Object.keys(map).length;
     }
   }
 
@@ -332,8 +333,9 @@
     feedbackSection.querySelectorAll('.fb-btn').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.rating === currentRating);
     });
-    if (feedbackCountEl) {
-      feedbackCountEl.textContent = Object.keys(map).length;
+    const countEl = document.getElementById('feedbackCount');
+    if (countEl) {
+      countEl.textContent = Object.keys(map).length;
     }
   }
 
@@ -564,20 +566,24 @@
   }
 
   function invokePlay(myToken, absAudioUrl) {
+    awaitingPlayToken = myToken;
     let playPromise;
     try {
       playPromise = audioEl.play();
     } catch (err) {
+      if (awaitingPlayToken === myToken) awaitingPlayToken = 0;
       handlePlayFailure(err, myToken, absAudioUrl);
       return;
     }
     if (playPromise && typeof playPromise.then === 'function') {
       playPromise.then(() => {
         if (myToken !== playbackToken) return;
+        if (awaitingPlayToken === myToken) awaitingPlayToken = 0;
         consecutiveErrors = 0;
         try { audioEl.playbackRate = currentSpeed; } catch (_) {}
         updatePlayPauseUI(true);
       }).catch(err => {
+        if (awaitingPlayToken === myToken) awaitingPlayToken = 0;
         handlePlayFailure(err, myToken, absAudioUrl);
       });
     }
@@ -626,6 +632,7 @@
 
   function pauseAudio() {
     playbackToken += 1;
+    awaitingPlayToken = 0;
     clearRetryTimer();
     isPlaying = false;
     audioEl.pause();
@@ -656,8 +663,8 @@
   });
 
   audioEl.addEventListener('pause', () => {
-    // Only reflect OS/headset pause when we are NOT mid-track-switch or seeking
-    if (isSwitchingSource || audioEl.seeking || audioEl.ended) return;
+    // Only reflect OS/headset pause when we are NOT mid-track-switch, loading, or seeking
+    if (isSwitchingSource || awaitingPlayToken === playbackToken || audioEl.seeking || audioEl.ended) return;
     if (isPlaying) {
       isPlaying = false;
       updatePlayPauseUI(false);
