@@ -26,6 +26,10 @@
   let wakeLock = null;
   let preloadedUrls = new Set();
   let lastPositionUpdateTs = 0;
+  // Single continuous bulletin audio mode (zero src swaps => rock-solid screen-off playback!)
+  let isBulletinMode = false;
+  let bulletinUrl = '';
+  let seekSuppressSyncUntil = 0;
 
   // DOM Elements
   const audioEl = document.getElementById('mainAudio');
@@ -293,9 +297,26 @@
     }
 
     totalStoriesBadge.textContent = stories.length;
+    isBulletinMode = Boolean(
+      data.bulletin_audio_url &&
+      stories.some(s => typeof s.start_sec === 'number' && typeof s.end_sec === 'number')
+    );
+    if (isBulletinMode) {
+      const bust = encodeURIComponent(data.generated_at || Date.now());
+      const baseBulletin = resolveAssetUrl(data.bulletin_audio_url);
+      bulletinUrl = baseBulletin + (baseBulletin.includes('?') ? '&' : '?') + 'v=' + bust;
+      isSwitchingSource = true;
+      audioEl.src = bulletinUrl;
+      audioEl.preload = 'auto';
+      audioEl.defaultPlaybackRate = currentSpeed;
+      isSwitchingSource = false;
+    } else {
+      bulletinUrl = '';
+    }
+
     buildPlaylistDrawer();
     goToStory(0, false, { isAutoAdvance: true });
-    preloadNextAudio(1);
+    if (!isBulletinMode) preloadNextAudio(1);
     syncDockHeight();
   }
 
@@ -490,6 +511,30 @@
     updateWakeLock();
   }
 
+  function findBulletinStoryIndex(t) {
+    if (!isBulletinMode || stories.length === 0) return currentIndex;
+    let found = 0;
+    for (let i = 0; i < stories.length; i++) {
+      const s = stories[i];
+      if (typeof s.start_sec !== 'number') continue;
+      if (t >= s.start_sec - 0.12) {
+        found = i;
+      } else {
+        break;
+      }
+    }
+    return found;
+  }
+
+  function updateStoryProgressForBulletin(t) {
+    const st = stories[currentIndex];
+    if (!st || !storyProgressFill) return;
+    if (typeof st.start_sec === 'number' && typeof st.end_sec === 'number' && st.end_sec > st.start_sec) {
+      const pct = Math.min(100, Math.max(0, ((t - st.start_sec) / (st.end_sec - st.start_sec)) * 100));
+      storyProgressFill.style.width = pct + '%';
+    }
+  }
+
   // Single authoritative story transition (keeps background audio session alive!)
   function goToStory(index, shouldPlay, opts) {
     if (index < 0 || index >= stories.length) return;
@@ -507,6 +552,44 @@
 
     const story = stories[index];
     renderStoryUI(index, !isAutoAdvance);
+
+    // CONTINUOUS BULLETIN MODE: jump currentTime inside the ONE stream (zero src reload!)
+    if (isBulletinMode && bulletinUrl) {
+      if (!audioEl.src || !audioEl.src.includes('full_bulletin.mp3')) {
+        isSwitchingSource = true;
+        audioEl.src = bulletinUrl;
+        isSwitchingSource = false;
+      }
+      const targetSec = (typeof story.start_sec === 'number') ? Math.max(0, story.start_sec) : 0;
+      seekSuppressSyncUntil = Date.now() + 350;
+      try {
+        if (audioEl.readyState >= 1) {
+          audioEl.currentTime = targetSec;
+        } else {
+          // Defer seek cleanly until metadata arrives
+          const onMeta = () => {
+            if (myToken !== playbackToken) return;
+            try { audioEl.currentTime = targetSec; } catch (_) {}
+          };
+          audioEl.addEventListener('loadedmetadata', onMeta, { once: true });
+        }
+      } catch (_) {}
+
+      if (shouldPlay) {
+        isPlaying = true;
+        updatePlayPauseUI(true);
+        audioEl.defaultPlaybackRate = currentSpeed;
+        audioEl.playbackRate = currentSpeed;
+        if (audioEl.paused) {
+          invokePlay(myToken, bulletinUrl);
+        }
+      } else {
+        isPlaying = false;
+        audioEl.pause();
+        updatePlayPauseUI(false);
+      }
+      return;
+    }
 
     const absAudioUrl = story.audio_url ? resolveAssetUrl(story.audio_url) : '';
     if (!absAudioUrl) {
@@ -542,7 +625,7 @@
     if (stories.length === 0) return;
     unlockMobileAudio();
     const story = stories[currentIndex];
-    if (!story || !story.audio_url) return;
+    if (!story) return;
 
     playbackToken += 1;
     const myToken = playbackToken;
@@ -550,6 +633,27 @@
     currentStoryRetried = false;
     consecutiveErrors = 0;
 
+    if (isBulletinMode && bulletinUrl) {
+      if (!audioEl.src || !audioEl.src.includes('full_bulletin.mp3')) {
+        isSwitchingSource = true;
+        audioEl.src = bulletinUrl;
+        isSwitchingSource = false;
+      }
+      const stStart = (typeof story.start_sec === 'number') ? story.start_sec : 0;
+      const stEnd = (typeof story.end_sec === 'number') ? story.end_sec : Infinity;
+      if (audioEl.readyState >= 1 && (audioEl.currentTime < stStart - 0.5 || audioEl.currentTime >= stEnd + 0.5)) {
+        seekSuppressSyncUntil = Date.now() + 300;
+        try { audioEl.currentTime = stStart; } catch (_) {}
+      }
+      isPlaying = true;
+      updatePlayPauseUI(true);
+      audioEl.defaultPlaybackRate = currentSpeed;
+      audioEl.playbackRate = currentSpeed;
+      invokePlay(myToken, bulletinUrl);
+      return;
+    }
+
+    if (!story.audio_url) return;
     const absAudioUrl = resolveAssetUrl(story.audio_url);
     if (!audioEl.src || !audioEl.src.includes(story.audio_url)) {
       isSwitchingSource = true;
@@ -621,6 +725,12 @@
       return;
     }
 
+    if (isBulletinMode) {
+      isPlaying = false;
+      updatePlayPauseUI(false);
+      return;
+    }
+
     consecutiveErrors += 1;
     if (consecutiveErrors < 3 && currentIndex < stories.length - 1) {
       goToStory(currentIndex + 1, true, { isAutoAdvance: true });
@@ -678,6 +788,18 @@
 
   audioEl.addEventListener('timeupdate', () => {
     if (!isFinite(audioEl.duration) || audioEl.duration <= 0) return;
+    if (isBulletinMode) {
+      const t = audioEl.currentTime;
+      if (Date.now() >= seekSuppressSyncUntil) {
+        const matchedIdx = findBulletinStoryIndex(t);
+        if (matchedIdx !== currentIndex) {
+          renderStoryUI(matchedIdx, false);
+        }
+      }
+      updateStoryProgressForBulletin(t);
+      updateMediaSessionPosition();
+      return;
+    }
     const pct = Math.min(100, Math.max(0, (audioEl.currentTime / audioEl.duration) * 100));
     if (storyProgressFill) storyProgressFill.style.width = pct + '%';
     updateMediaSessionPosition();
@@ -686,6 +808,12 @@
   // Synchronous auto-advance inside ended keeps background/screen-off audio alive
   audioEl.addEventListener('ended', () => {
     if (isSwitchingSource) return;
+    if (isBulletinMode) {
+      if (storyProgressFill) storyProgressFill.style.width = '100%';
+      isPlaying = false;
+      updatePlayPauseUI(false);
+      return;
+    }
     if (storyProgressFill) storyProgressFill.style.width = '100%';
     if (currentIndex < stories.length - 1) {
       goToStory(currentIndex + 1, true, { isAutoAdvance: true });
@@ -697,6 +825,10 @@
 
   audioEl.addEventListener('error', () => {
     if (isSwitchingSource || !audioEl.getAttribute('src') || !isPlaying) return;
+    if (isBulletinMode && bulletinUrl) {
+      scheduleAudioRetryOrSkip(playbackToken, bulletinUrl);
+      return;
+    }
     const story = stories[currentIndex];
     const absAudioUrl = story && story.audio_url ? resolveAssetUrl(story.audio_url) : '';
     scheduleAudioRetryOrSkip(playbackToken, absAudioUrl);
@@ -708,6 +840,16 @@
       if (!isFinite(audioEl.duration) || audioEl.duration <= 0) return;
       const rect = storySeekTrack.getBoundingClientRect();
       const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      if (isBulletinMode) {
+        const st = stories[currentIndex];
+        if (st && typeof st.start_sec === 'number' && typeof st.end_sec === 'number' && st.end_sec > st.start_sec) {
+          seekSuppressSyncUntil = Date.now() + 300;
+          audioEl.currentTime = st.start_sec + ratio * (st.end_sec - st.start_sec);
+          if (storyProgressFill) storyProgressFill.style.width = (ratio * 100) + '%';
+          updateMediaSessionPosition();
+        }
+        return;
+      }
       audioEl.currentTime = ratio * audioEl.duration;
       if (storyProgressFill) storyProgressFill.style.width = (ratio * 100) + '%';
       updateMediaSessionPosition();
