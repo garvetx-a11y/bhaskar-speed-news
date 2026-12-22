@@ -16,7 +16,9 @@
       ],
       "clipping_url": "clippings/story_01.webp",
       "page": "J1",
-      "audio_url": "audio/story_01.mp3"
+      "audio_url": "audio/story_01.mp3",
+      "start_sec": 0.0,
+      "end_sec": 5.98
     },
     {
       "id": "story_02",
@@ -30,7 +32,9 @@
       "clipping_url": "clippings/story_02.webp",
       "page": "4",
       "priority_score": 152.0,
-      "audio_url": "audio/story_02.mp3"
+      "audio_url": "audio/story_02.mp3",
+      "start_sec": 6.43,
+      "end_sec": 17.92
     },
     {
       "id": "story_03",
@@ -44,7 +48,9 @@
       "clipping_url": "clippings/story_03.webp",
       "page": "7",
       "priority_score": 147.0,
-      "audio_url": "audio/story_03.mp3"
+      "audio_url": "audio/story_03.mp3",
+      "start_sec": 18.37,
+      "end_sec": 29.2
     },
     {
       "id": "story_04",
@@ -59,7 +65,9 @@
       "clipping_url": "clippings/story_04.webp",
       "page": "J4",
       "priority_score": 142.0,
-      "audio_url": "audio/story_04.mp3"
+      "audio_url": "audio/story_04.mp3",
+      "start_sec": 29.65,
+      "end_sec": 41.6
     },
     {
       "id": "story_05",
@@ -73,7 +81,9 @@
       "clipping_url": "clippings/story_05.webp",
       "page": "10",
       "priority_score": 140.0,
-      "audio_url": "audio/story_05.mp3"
+      "audio_url": "audio/story_05.mp3",
+      "start_sec": 42.05,
+      "end_sec": 54.7
     },
     {
       "id": "story_06",
@@ -87,7 +97,9 @@
       "clipping_url": "clippings/story_06.webp",
       "page": "J3",
       "priority_score": 138.0,
-      "audio_url": "audio/story_06.mp3"
+      "audio_url": "audio/story_06.mp3",
+      "start_sec": 55.15,
+      "end_sec": 66.67
     },
     {
       "id": "story_07",
@@ -101,7 +113,9 @@
       "clipping_url": "clippings/story_07.webp",
       "page": "9",
       "priority_score": 138.0,
-      "audio_url": "audio/story_07.mp3"
+      "audio_url": "audio/story_07.mp3",
+      "start_sec": 67.12,
+      "end_sec": 77.03
     },
     {
       "id": "story_08",
@@ -115,7 +129,9 @@
       "clipping_url": "clippings/story_08.webp",
       "page": "2",
       "priority_score": 130.0,
-      "audio_url": "audio/story_08.mp3"
+      "audio_url": "audio/story_08.mp3",
+      "start_sec": 77.48,
+      "end_sec": 87.56
     },
     {
       "id": "story_09",
@@ -129,7 +145,9 @@
       "clipping_url": "clippings/story_09.webp",
       "page": "J3",
       "priority_score": 120.0,
-      "audio_url": "audio/story_09.mp3"
+      "audio_url": "audio/story_09.mp3",
+      "start_sec": 88.01,
+      "end_sec": 100.34
     },
     {
       "id": "story_10",
@@ -143,7 +161,9 @@
       "clipping_url": "clippings/story_10.webp",
       "page": "J3",
       "priority_score": 120.0,
-      "audio_url": "audio/story_10.mp3"
+      "audio_url": "audio/story_10.mp3",
+      "start_sec": 100.79,
+      "end_sec": 111.67
     },
     {
       "id": "story_11",
@@ -157,7 +177,9 @@
       "clipping_url": "clippings/story_11.webp",
       "page": "4",
       "priority_score": 120.0,
-      "audio_url": "audio/story_11.mp3"
+      "audio_url": "audio/story_11.mp3",
+      "start_sec": 112.12,
+      "end_sec": 123.37
     },
     {
       "id": "story_12",
@@ -171,7 +193,9 @@
       "clipping_url": "clippings/story_12.webp",
       "page": "10",
       "priority_score": 120.0,
-      "audio_url": "audio/story_12.mp3"
+      "audio_url": "audio/story_12.mp3",
+      "start_sec": 123.82,
+      "end_sec": 139.59
     },
     {
       "id": "story_13",
@@ -185,7 +209,9 @@
       "clipping_url": "clippings/story_13.webp",
       "page": "4",
       "priority_score": 118.0,
-      "audio_url": "audio/story_13.mp3"
+      "audio_url": "audio/story_13.mp3",
+      "start_sec": 140.04,
+      "end_sec": 149.69
     },
     {
       "id": "story_14",
@@ -199,7 +225,9 @@
       "clipping_url": "clippings/story_14.webp",
       "page": "4",
       "priority_score": 117.0,
-      "audio_url": "audio/story_14.mp3"
+      "audio_url": "audio/story_14.mp3",
+      "start_sec": 150.14,
+      "end_sec": 158.78
     },
     {
       "id": "story_15",
@@ -213,7 +241,9 @@
       "clipping_url": "clippings/story_15.webp",
       "page": "7",
       "priority_score": 116.0,
-      "audio_url": "audio/story_15.mp3"
+      "audio_url": "audio/story_15.mp3",
+      "start_sec": 159.23,
+      "end_sec": 168.04
     },
     {
       "id": "story_16",
@@ -228,7 +258,9 @@
       "clipping_url": "clippings/story_16.webp",
       "page": "J5",
       "priority_score": 115.0,
-      "audio_url": "audio/story_16.mp3"
+      "audio_url": "audio/story_16.mp3",
+      "start_sec": 168.49,
+      "end_sec": 180.53
     },
     {
       "id": "story_17",
@@ -242,7 +274,9 @@
       "clipping_url": "clippings/story_17.webp",
       "page": "4",
       "priority_score": 115.0,
-      "audio_url": "audio/story_17.mp3"
+      "audio_url": "audio/story_17.mp3",
+      "start_sec": 180.98,
+      "end_sec": 191.78
     },
     {
       "id": "story_18",
@@ -256,7 +290,9 @@
       "clipping_url": "clippings/story_18.webp",
       "page": "5",
       "priority_score": 115.0,
-      "audio_url": "audio/story_18.mp3"
+      "audio_url": "audio/story_18.mp3",
+      "start_sec": 192.23,
+      "end_sec": 206.06
     },
     {
       "id": "story_19",
@@ -270,7 +306,9 @@
       "clipping_url": "clippings/story_19.webp",
       "page": "7",
       "priority_score": 115.0,
-      "audio_url": "audio/story_19.mp3"
+      "audio_url": "audio/story_19.mp3",
+      "start_sec": 206.51,
+      "end_sec": 215.44
     },
     {
       "id": "story_20",
@@ -284,7 +322,9 @@
       "clipping_url": "clippings/story_20.webp",
       "page": "10",
       "priority_score": 112.0,
-      "audio_url": "audio/story_20.mp3"
+      "audio_url": "audio/story_20.mp3",
+      "start_sec": 215.89,
+      "end_sec": 230.69
     },
     {
       "id": "story_21",
@@ -298,7 +338,9 @@
       "clipping_url": "clippings/story_21.webp",
       "page": "9",
       "priority_score": 111.0,
-      "audio_url": "audio/story_21.mp3"
+      "audio_url": "audio/story_21.mp3",
+      "start_sec": 231.14,
+      "end_sec": 240.79
     },
     {
       "id": "story_22",
@@ -312,7 +354,9 @@
       "clipping_url": "clippings/story_22.webp",
       "page": "9",
       "priority_score": 111.0,
-      "audio_url": "audio/story_22.mp3"
+      "audio_url": "audio/story_22.mp3",
+      "start_sec": 241.24,
+      "end_sec": 249.67
     },
     {
       "id": "story_23",
@@ -327,7 +371,9 @@
       "clipping_url": "clippings/story_23.webp",
       "page": "1",
       "priority_score": 110.0,
-      "audio_url": "audio/story_23.mp3"
+      "audio_url": "audio/story_23.mp3",
+      "start_sec": 250.12,
+      "end_sec": 263.03
     },
     {
       "id": "story_24",
@@ -341,7 +387,9 @@
       "clipping_url": "clippings/story_24.webp",
       "page": "2",
       "priority_score": 110.0,
-      "audio_url": "audio/story_24.mp3"
+      "audio_url": "audio/story_24.mp3",
+      "start_sec": 263.48,
+      "end_sec": 274.66
     },
     {
       "id": "story_25",
@@ -356,7 +404,9 @@
       "clipping_url": "clippings/story_25.webp",
       "page": "6",
       "priority_score": 110.0,
-      "audio_url": "audio/story_25.mp3"
+      "audio_url": "audio/story_25.mp3",
+      "start_sec": 275.11,
+      "end_sec": 287.69
     },
     {
       "id": "story_26",
@@ -371,7 +421,9 @@
       "clipping_url": "clippings/story_26.webp",
       "page": "6",
       "priority_score": 110.0,
-      "audio_url": "audio/story_26.mp3"
+      "audio_url": "audio/story_26.mp3",
+      "start_sec": 288.14,
+      "end_sec": 300.81
     },
     {
       "id": "story_27",
@@ -385,7 +437,9 @@
       "clipping_url": "clippings/story_27.webp",
       "page": "7",
       "priority_score": 110.0,
-      "audio_url": "audio/story_27.mp3"
+      "audio_url": "audio/story_27.mp3",
+      "start_sec": 301.26,
+      "end_sec": 311.63
     },
     {
       "id": "story_28",
@@ -400,7 +454,9 @@
       "clipping_url": "clippings/story_28.webp",
       "page": "1",
       "priority_score": 108.0,
-      "audio_url": "audio/story_28.mp3"
+      "audio_url": "audio/story_28.mp3",
+      "start_sec": 312.08,
+      "end_sec": 324.75
     },
     {
       "id": "story_29",
@@ -415,7 +471,9 @@
       "clipping_url": "clippings/story_29.webp",
       "page": "J4",
       "priority_score": 105.0,
-      "audio_url": "audio/story_29.mp3"
+      "audio_url": "audio/story_29.mp3",
+      "start_sec": 325.2,
+      "end_sec": 337.01
     },
     {
       "id": "story_30",
@@ -429,7 +487,9 @@
       "clipping_url": "clippings/story_30.webp",
       "page": "2",
       "priority_score": 105.0,
-      "audio_url": "audio/story_30.mp3"
+      "audio_url": "audio/story_30.mp3",
+      "start_sec": 337.46,
+      "end_sec": 347.97
     },
     {
       "id": "story_31",
@@ -444,7 +504,9 @@
       "clipping_url": "clippings/story_31.webp",
       "page": "J4",
       "priority_score": 103.0,
-      "audio_url": "audio/story_31.mp3"
+      "audio_url": "audio/story_31.mp3",
+      "start_sec": 348.42,
+      "end_sec": 362.94
     },
     {
       "id": "story_32",
@@ -459,7 +521,9 @@
       "clipping_url": "clippings/story_32.webp",
       "page": "3",
       "priority_score": 103.0,
-      "audio_url": "audio/story_32.mp3"
+      "audio_url": "audio/story_32.mp3",
+      "start_sec": 363.39,
+      "end_sec": 376.76
     },
     {
       "id": "story_33",
@@ -474,7 +538,9 @@
       "clipping_url": "clippings/story_33.webp",
       "page": "J4",
       "priority_score": 100.0,
-      "audio_url": "audio/story_33.mp3"
+      "audio_url": "audio/story_33.mp3",
+      "start_sec": 377.21,
+      "end_sec": 390.41
     },
     {
       "id": "story_34",
@@ -488,7 +554,9 @@
       "clipping_url": "clippings/story_34.webp",
       "page": "2",
       "priority_score": 100.0,
-      "audio_url": "audio/story_34.mp3"
+      "audio_url": "audio/story_34.mp3",
+      "start_sec": 390.86,
+      "end_sec": 401.06
     },
     {
       "id": "story_35",
@@ -503,7 +571,9 @@
       "clipping_url": "clippings/story_35.webp",
       "page": "3",
       "priority_score": 100.0,
-      "audio_url": "audio/story_35.mp3"
+      "audio_url": "audio/story_35.mp3",
+      "start_sec": 401.51,
+      "end_sec": 411.76
     },
     {
       "id": "story_36",
@@ -518,7 +588,9 @@
       "clipping_url": "clippings/story_36.webp",
       "page": "6",
       "priority_score": 100.0,
-      "audio_url": "audio/story_36.mp3"
+      "audio_url": "audio/story_36.mp3",
+      "start_sec": 412.21,
+      "end_sec": 421.88
     },
     {
       "id": "story_37",
@@ -532,7 +604,9 @@
       "clipping_url": "clippings/story_37.webp",
       "page": "9",
       "priority_score": 100.0,
-      "audio_url": "audio/story_37.mp3"
+      "audio_url": "audio/story_37.mp3",
+      "start_sec": 422.33,
+      "end_sec": 432.55
     },
     {
       "id": "story_38",
@@ -547,7 +621,9 @@
       "clipping_url": "clippings/story_38.webp",
       "page": "3",
       "priority_score": 97.0,
-      "audio_url": "audio/story_38.mp3"
+      "audio_url": "audio/story_38.mp3",
+      "start_sec": 433.0,
+      "end_sec": 442.27
     },
     {
       "id": "story_39",
@@ -562,7 +638,9 @@
       "clipping_url": "clippings/story_39.webp",
       "page": "J4",
       "priority_score": 95.0,
-      "audio_url": "audio/story_39.mp3"
+      "audio_url": "audio/story_39.mp3",
+      "start_sec": 442.72,
+      "end_sec": 455.0
     },
     {
       "id": "story_40",
@@ -577,7 +655,9 @@
       "clipping_url": "clippings/story_40.webp",
       "page": "J5",
       "priority_score": 95.0,
-      "audio_url": "audio/story_40.mp3"
+      "audio_url": "audio/story_40.mp3",
+      "start_sec": 455.45,
+      "end_sec": 468.17
     },
     {
       "id": "story_41",
@@ -591,7 +671,9 @@
       "clipping_url": "clippings/story_41.webp",
       "page": "2",
       "priority_score": 95.0,
-      "audio_url": "audio/story_41.mp3"
+      "audio_url": "audio/story_41.mp3",
+      "start_sec": 468.62,
+      "end_sec": 477.89
     },
     {
       "id": "story_42",
@@ -605,7 +687,9 @@
       "clipping_url": "clippings/story_42.webp",
       "page": "10",
       "priority_score": 95.0,
-      "audio_url": "audio/story_42.mp3"
+      "audio_url": "audio/story_42.mp3",
+      "start_sec": 478.34,
+      "end_sec": 491.35
     },
     {
       "id": "story_43",
@@ -619,7 +703,9 @@
       "clipping_url": "clippings/story_43.webp",
       "page": "5",
       "priority_score": 88.0,
-      "audio_url": "audio/story_43.mp3"
+      "audio_url": "audio/story_43.mp3",
+      "start_sec": 491.8,
+      "end_sec": 505.96
     },
     {
       "id": "story_44",
@@ -633,7 +719,9 @@
       "clipping_url": "clippings/story_44.webp",
       "page": "7",
       "priority_score": 88.0,
-      "audio_url": "audio/story_44.mp3"
+      "audio_url": "audio/story_44.mp3",
+      "start_sec": 506.41,
+      "end_sec": 516.22
     },
     {
       "id": "story_45",
@@ -647,7 +735,9 @@
       "clipping_url": "clippings/story_45.webp",
       "page": "7",
       "priority_score": 86.0,
-      "audio_url": "audio/story_45.mp3"
+      "audio_url": "audio/story_45.mp3",
+      "start_sec": 516.67,
+      "end_sec": 525.86
     },
     {
       "id": "story_46",
@@ -661,7 +751,9 @@
       "clipping_url": "clippings/story_46.webp",
       "page": "J3",
       "priority_score": 85.0,
-      "audio_url": "audio/story_46.mp3"
+      "audio_url": "audio/story_46.mp3",
+      "start_sec": 526.31,
+      "end_sec": 539.35
     },
     {
       "id": "story_47",
@@ -676,7 +768,9 @@
       "clipping_url": "clippings/story_47.webp",
       "page": "J5",
       "priority_score": 85.0,
-      "audio_url": "audio/story_47.mp3"
+      "audio_url": "audio/story_47.mp3",
+      "start_sec": 539.8,
+      "end_sec": 551.44
     },
     {
       "id": "story_48",
@@ -690,7 +784,9 @@
       "clipping_url": "clippings/story_48.webp",
       "page": "7",
       "priority_score": 85.0,
-      "audio_url": "audio/story_48.mp3"
+      "audio_url": "audio/story_48.mp3",
+      "start_sec": 551.89,
+      "end_sec": 561.49
     },
     {
       "id": "story_49",
@@ -705,7 +801,9 @@
       "clipping_url": "clippings/story_49.webp",
       "page": "1",
       "priority_score": 82.0,
-      "audio_url": "audio/story_49.mp3"
+      "audio_url": "audio/story_49.mp3",
+      "start_sec": 561.94,
+      "end_sec": 573.72
     },
     {
       "id": "story_50",
@@ -719,7 +817,9 @@
       "clipping_url": "clippings/story_50.webp",
       "page": "5",
       "priority_score": 82.0,
-      "audio_url": "audio/story_50.mp3"
+      "audio_url": "audio/story_50.mp3",
+      "start_sec": 574.17,
+      "end_sec": 587.47
     },
     {
       "id": "story_51",
@@ -734,7 +834,9 @@
       "clipping_url": "clippings/story_51.webp",
       "page": "1",
       "priority_score": 80.0,
-      "audio_url": "audio/story_51.mp3"
+      "audio_url": "audio/story_51.mp3",
+      "start_sec": 587.92,
+      "end_sec": 598.67
     },
     {
       "id": "story_52",
@@ -748,7 +850,9 @@
       "clipping_url": "clippings/story_52.webp",
       "page": "10",
       "priority_score": 76.0,
-      "audio_url": "audio/story_52.mp3"
+      "audio_url": "audio/story_52.mp3",
+      "start_sec": 599.12,
+      "end_sec": 611.81
     },
     {
       "id": "story_53",
@@ -762,7 +866,9 @@
       "clipping_url": "clippings/story_53.webp",
       "page": "5",
       "priority_score": 75.0,
-      "audio_url": "audio/story_53.mp3"
+      "audio_url": "audio/story_53.mp3",
+      "start_sec": 612.26,
+      "end_sec": 626.02
     },
     {
       "id": "story_54",
@@ -776,7 +882,11 @@
       "clipping_url": "clippings/story_54.webp",
       "page": "5",
       "priority_score": 74.0,
-      "audio_url": "audio/story_54.mp3"
+      "audio_url": "audio/story_54.mp3",
+      "start_sec": 626.47,
+      "end_sec": 642.19
     }
-  ]
+  ],
+  "bulletin_audio_url": "audio/full_bulletin.mp3",
+  "bulletin_duration_sec": 642.24
 }
