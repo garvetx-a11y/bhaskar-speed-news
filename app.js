@@ -36,13 +36,17 @@
   const newsCard = document.getElementById('newsCard');
   const currentDateEl = document.getElementById('currentDate');
   const categoryBadge = document.getElementById('categoryBadge');
+  const depthBadge = document.getElementById('depthBadge');
   const storyCounter = document.getElementById('storyCounter');
   const newsHeadline = document.getElementById('newsHeadline');
   const clippingFrame = document.getElementById('clippingFrame');
   const clippingImg = document.getElementById('clippingImg');
   const voiceIndicator = document.getElementById('voiceIndicator');
   const voiceoverText = document.getElementById('voiceoverText');
+  const keyPointsBox = document.getElementById('keyPointsBox');
   const pointsList = document.getElementById('pointsList');
+  const takeawayBox = document.getElementById('takeawayBox');
+  const takeawayText = document.getElementById('takeawayText');
 
   const storySeekTrack = document.getElementById('storySeekTrack');
   const storyProgressFill = document.getElementById('storyProgressFill');
@@ -87,12 +91,18 @@
   let panX = 0;
   let panY = 0;
   let isDragging = false;
+  let isPinching = false;
   let startX = 0;
   let startY = 0;
   let dragDistance = 0;
   let downX = 0;
   let downY = 0;
   let initialPinchDistance = null;
+  let lastTapTime = 0;
+  let lastTapX = 0;
+  let lastTapY = 0;
+  let lastTouchEndTs = 0;
+  let autoSyncTimer = null;
 
   // Keep bottom padding matched exactly to the fixed bottom dock height
   function syncDockHeight() {
@@ -399,7 +409,7 @@
       item.innerHTML = `
         <div class="drawer-item-idx">${idx + 1}</div>
         <div class="drawer-item-body">
-          <div class="drawer-item-cat">${escapeHtml(story.category || 'न्यूज़')}</div>
+          <div class="drawer-item-cat">${escapeHtml(cleanCategoryLabel(story.category || 'न्यूज़'))}</div>
           <div class="drawer-item-title">${escapeHtml(story.headline || '')}</div>
         </div>
         ${badgeHtml}
@@ -443,12 +453,24 @@
     editionProgressFill.style.width = pct + '%';
   }
 
+  function cleanCategoryLabel(raw) {
+    return String(raw || 'उज्जैन')
+      .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
+      .replace(/•/g, '·')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
   function renderStoryUI(index, scrollToTop) {
     const story = stories[index];
     if (!story) return;
 
     currentIndex = index;
-    categoryBadge.textContent = story.category || '⚡ स्पीड न्यूज़';
+    categoryBadge.textContent = cleanCategoryLabel(story.category || 'उज्जैन');
+    if (depthBadge) {
+      const isDeep = story.depth === 'deep' || (typeof story.priority_score === 'number' && story.priority_score >= 115);
+      depthBadge.classList.toggle('hidden', !isDeep);
+    }
     storyCounter.textContent = `${index + 1} / ${stories.length}`;
     newsHeadline.textContent = story.headline || '';
     voiceoverText.textContent = story.voiceover || '';
@@ -468,6 +490,20 @@
         li.textContent = pt;
         pointsList.appendChild(li);
       });
+      if (keyPointsBox) keyPointsBox.classList.remove('hidden');
+    } else if (keyPointsBox) {
+      keyPointsBox.classList.add('hidden');
+    }
+
+    if (takeawayBox && takeawayText) {
+      const tw = (story.takeaway || '').trim();
+      if (tw) {
+        takeawayText.textContent = tw;
+        takeawayBox.classList.remove('hidden');
+      } else {
+        takeawayText.textContent = '';
+        takeawayBox.classList.add('hidden');
+      }
     }
 
     if (storyProgressFill) storyProgressFill.style.width = '0%';
@@ -891,49 +927,116 @@
   drawerBackdrop.addEventListener('click', closeDrawer);
 
   // ========================================================================
-  // Zoom Lightbox Handlers (with Outside Click/Tap to Close)
+  // Seamless Fullscreen Lightbox (Double-tap Zoom at Tap Point, Pinch-Out &
+  // Swipe-Down to Close, Tap-Outside to Close, Smooth GPU Animation)
   // ========================================================================
-  function openZoomModal() {
+  function clampPan() {
+    if (zoomScale <= 1.01) {
+      panX = 0;
+      panY = 0;
+      return;
+    }
+    const vw = zoomViewport.clientWidth || window.innerWidth;
+    const vh = zoomViewport.clientHeight || window.innerHeight;
+    const rectW = zoomModalImg.offsetWidth || vw * 0.9;
+    const rectH = zoomModalImg.offsetHeight || vh * 0.8;
+    const maxPanX = Math.max(0, (rectW * zoomScale - vw) / 2 + 28);
+    const maxPanY = Math.max(0, (rectH * zoomScale - vh) / 2 + 28);
+    panX = Math.max(-maxPanX, Math.min(maxPanX, panX));
+    panY = Math.max(-maxPanY, Math.min(maxPanY, panY));
+  }
+
+  function applyZoomTransform(animate) {
+    zoomModalImg.classList.toggle('animate', Boolean(animate));
+    zoomModalImg.style.transform = `translate3d(${panX}px, ${panY}px, 0) scale(${zoomScale})`;
+  }
+
+  function zoomToPoint(targetScale, clientX, clientY, animate) {
+    const vpRect = zoomViewport.getBoundingClientRect();
+    const cx = vpRect.left + vpRect.width / 2;
+    const cy = vpRect.top + vpRect.height / 2;
+    const nextScale = Math.max(1, Math.min(4.5, targetScale));
+
+    if (nextScale <= 1.02) {
+      zoomScale = 1;
+      panX = 0;
+      panY = 0;
+    } else {
+      const ratio = nextScale / zoomScale;
+      panX = (clientX - cx) - ((clientX - cx) - panX) * ratio;
+      panY = (clientY - cy) - ((clientY - cy) - panY) * ratio;
+      zoomScale = nextScale;
+      clampPan();
+    }
+    zoomModalImg.style.opacity = '1';
+    zoomModal.style.background = 'rgba(6, 8, 11, 0.97)';
+    applyZoomTransform(animate);
+  }
+
+  function openZoomModal(initialScale) {
     const story = stories[currentIndex];
     if (!story || !story.clipping_url) return;
 
     zoomHeadline.textContent = story.headline;
     zoomModalImg.src = resolveAssetUrl(story.clipping_url);
-    zoomScale = 1;
+    zoomScale = (typeof initialScale === 'number' && initialScale > 1) ? initialScale : 1;
     panX = 0;
     panY = 0;
-    updateZoomTransform();
+    zoomModalImg.style.opacity = '1';
+    zoomModal.style.background = 'rgba(6, 8, 11, 0.97)';
+    applyZoomTransform(false);
     zoomModal.classList.remove('hidden');
     isZoomOpen = true;
+    lastTapTime = 0;
     updateWakeLock();
   }
 
   function closeZoomModal() {
     zoomModal.classList.add('hidden');
+    zoomModalImg.style.opacity = '1';
+    zoomModal.style.background = 'rgba(6, 8, 11, 0.97)';
     isZoomOpen = false;
-    updateWakeLock();
-  }
-
-  function updateZoomTransform() {
-    zoomModalImg.style.transform = `translate(${panX}px, ${panY}px) scale(${zoomScale})`;
-  }
-
-  zoomInBtn.addEventListener('click', () => {
-    zoomScale = Math.min(4, zoomScale + 0.4);
-    updateZoomTransform();
-  });
-
-  zoomOutBtn.addEventListener('click', () => {
-    zoomScale = Math.max(0.6, zoomScale - 0.4);
-    updateZoomTransform();
-  });
-
-  zoomResetBtn.addEventListener('click', () => {
+    isDragging = false;
+    isPinching = false;
     zoomScale = 1;
     panX = 0;
     panY = 0;
-    updateZoomTransform();
-  });
+    updateWakeLock();
+  }
+
+  function animateAndCloseZoom() {
+    zoomModalImg.classList.add('animate');
+    zoomModalImg.style.opacity = '0';
+    zoomModalImg.style.transform = `translate3d(${panX}px, ${panY + 120}px, 0) scale(${Math.max(0.75, zoomScale * 0.85)})`;
+    setTimeout(closeZoomModal, 180);
+  }
+
+  if (zoomInBtn) {
+    zoomInBtn.addEventListener('click', () => {
+      zoomScale = Math.min(4.5, zoomScale + 0.5);
+      clampPan();
+      applyZoomTransform(true);
+    });
+  }
+  if (zoomOutBtn) {
+    zoomOutBtn.addEventListener('click', () => {
+      if (zoomScale <= 1.2) {
+        animateAndCloseZoom();
+        return;
+      }
+      zoomScale = Math.max(1, zoomScale - 0.5);
+      clampPan();
+      applyZoomTransform(true);
+    });
+  }
+  if (zoomResetBtn) {
+    zoomResetBtn.addEventListener('click', () => {
+      zoomScale = 1;
+      panX = 0;
+      panY = 0;
+      applyZoomTransform(true);
+    });
+  }
 
   zoomCloseBtn.addEventListener('click', closeZoomModal);
 
@@ -944,9 +1047,10 @@
       if (!story) return;
       const clipUrl = story.clipping_url ? resolveAssetUrl(story.clipping_url) : window.location.href;
       if (navigator.share) {
+        const tw = story.takeaway ? `\n\nसीख: ${story.takeaway}` : '';
         navigator.share({
           title: story.headline,
-          text: `${story.headline}\n\nदैनिक भास्कर स्पीड न्यूज़:\n${story.voiceover || ''}`,
+          text: `${story.headline}\n\n${story.voiceover || ''}${tw}`,
           url: window.location.href
         }).catch(() => {});
       } else {
@@ -955,13 +1059,30 @@
     });
   }
 
+  // Mouse wheel zoom (desktop)
   zoomViewport.addEventListener('wheel', (e) => {
     e.preventDefault();
-    const delta = e.deltaY < 0 ? 0.2 : -0.2;
-    zoomScale = Math.max(0.6, Math.min(5, zoomScale + delta));
-    updateZoomTransform();
+    const next = zoomScale + (e.deltaY < 0 ? 0.25 : -0.25);
+    if (next < 0.85) {
+      animateAndCloseZoom();
+      return;
+    }
+    zoomToPoint(next, e.clientX, e.clientY, false);
   }, { passive: false });
 
+  // Double-click zoom on desktop (ignore synthetic dblclick after mobile touch)
+  zoomViewport.addEventListener('dblclick', (e) => {
+    if (Date.now() - lastTouchEndTs < 500) return;
+    if (e.target === zoomModalImg) {
+      if (zoomScale > 1.15) {
+        zoomToPoint(1, e.clientX, e.clientY, true);
+      } else {
+        zoomToPoint(2.5, e.clientX, e.clientY, true);
+      }
+    }
+  });
+
+  // Mouse drag pan & click outside image to close
   zoomViewport.addEventListener('mousedown', (e) => {
     if (e.target !== zoomCloseBtn) {
       isDragging = true;
@@ -970,33 +1091,48 @@
       downY = e.clientY;
       startX = e.clientX - panX;
       startY = e.clientY - panY;
+      zoomModalImg.classList.remove('animate');
     }
   });
 
   window.addEventListener('mousemove', (e) => {
-    if (!isDragging) return;
+    if (!isDragging || !isZoomOpen) return;
     dragDistance = Math.hypot(e.clientX - downX, e.clientY - downY);
     panX = e.clientX - startX;
     panY = e.clientY - startY;
-    updateZoomTransform();
+    applyZoomTransform(false);
   });
 
   window.addEventListener('mouseup', (e) => {
-    if (isDragging && dragDistance < 8 && e.target === zoomViewport) {
-      closeZoomModal();
-    }
+    if (!isDragging) return;
     isDragging = false;
+    if (dragDistance < 8 && e.target === zoomViewport) {
+      closeZoomModal();
+      return;
+    }
+    if (zoomScale <= 1.05 && panY > 95) {
+      animateAndCloseZoom();
+      return;
+    }
+    clampPan();
+    applyZoomTransform(true);
   });
 
+  // Touch: Seamless Pinch-to-Zoom, Pinch-Out-to-Close, Double-Tap Zoom,
+  // Swipe-Down-to-Close & Tap-Outside-to-Close
   zoomViewport.addEventListener('touchstart', (e) => {
+    zoomModalImg.classList.remove('animate');
     if (e.touches.length === 1) {
       isDragging = true;
+      isPinching = false;
       dragDistance = 0;
       downX = e.touches[0].clientX;
       downY = e.touches[0].clientY;
       startX = downX - panX;
       startY = downY - panY;
     } else if (e.touches.length === 2) {
+      isDragging = false;
+      isPinching = true;
       dragDistance = 999;
       initialPinchDistance = Math.hypot(
         e.touches[0].clientX - e.touches[1].clientX,
@@ -1006,32 +1142,135 @@
   }, { passive: true });
 
   zoomViewport.addEventListener('touchmove', (e) => {
-    if (e.touches.length === 1 && isDragging) {
-      dragDistance = Math.hypot(e.touches[0].clientX - downX, e.touches[0].clientY - downY);
-      panX = e.touches[0].clientX - startX;
-      panY = e.touches[0].clientY - startY;
-      updateZoomTransform();
+    if (e.touches.length === 1 && isDragging && !isPinching) {
+      const tx = e.touches[0].clientX;
+      const ty = e.touches[0].clientY;
+      dragDistance = Math.hypot(tx - downX, ty - downY);
+      if (zoomScale <= 1.05) {
+        // Vertical swipe-down preview to dismiss
+        panX = (tx - downX) * 0.25;
+        panY = Math.max(0, ty - downY);
+        const fade = Math.max(0.25, 1 - panY / 360);
+        zoomModal.style.background = `rgba(6, 8, 11, ${Math.min(0.97, fade)})`;
+        zoomModalImg.style.opacity = String(Math.max(0.45, fade));
+      } else {
+        panX = tx - startX;
+        panY = ty - startY;
+      }
+      applyZoomTransform(false);
     } else if (e.touches.length === 2 && initialPinchDistance) {
       const currentDist = Math.hypot(
         e.touches[0].clientX - e.touches[1].clientX,
         e.touches[0].clientY - e.touches[1].clientY
       );
+      const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+      const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
       const factor = currentDist / initialPinchDistance;
-      zoomScale = Math.max(0.6, Math.min(5, zoomScale * factor));
       initialPinchDistance = currentDist;
-      updateZoomTransform();
+
+      const nextScale = Math.max(0.55, Math.min(4.8, zoomScale * factor));
+      const vpRect = zoomViewport.getBoundingClientRect();
+      const cx = vpRect.left + vpRect.width / 2;
+      const cy = vpRect.top + vpRect.height / 2;
+      const ratio = nextScale / Math.max(0.1, zoomScale);
+      panX = (midX - cx) - ((midX - cx) - panX) * ratio;
+      panY = (midY - cy) - ((midY - cy) - panY) * ratio;
+      zoomScale = nextScale;
+
+      if (zoomScale < 1) {
+        const fade = Math.max(0.25, zoomScale);
+        zoomModal.style.background = `rgba(6, 8, 11, ${Math.min(0.97, fade)})`;
+        zoomModalImg.style.opacity = String(Math.max(0.45, fade));
+      } else {
+        zoomModal.style.background = 'rgba(6, 8, 11, 0.97)';
+        zoomModalImg.style.opacity = '1';
+      }
+      applyZoomTransform(false);
     }
   }, { passive: true });
 
   zoomViewport.addEventListener('touchend', (e) => {
-    if (isDragging && dragDistance < 8 && e.target === zoomViewport) {
-      closeZoomModal();
+    lastTouchEndTs = Date.now();
+    if (isPinching && e.touches.length < 2) {
+      isPinching = false;
+      initialPinchDistance = null;
+      if (zoomScale < 0.85) {
+        animateAndCloseZoom();
+        return;
+      }
+      if (zoomScale < 1.02) {
+        zoomScale = 1;
+        panX = 0;
+        panY = 0;
+      } else {
+        clampPan();
+      }
+      zoomModal.style.background = 'rgba(6, 8, 11, 0.97)';
+      zoomModalImg.style.opacity = '1';
+      applyZoomTransform(true);
+      return;
     }
-    isDragging = false;
-    initialPinchDistance = null;
+
+    if (isDragging) {
+      isDragging = false;
+      // Single tap / double-tap detection
+      if (dragDistance < 12) {
+        if (e.target === zoomViewport) {
+          closeZoomModal();
+          return;
+        }
+        const now = Date.now();
+        const touch = e.changedTouches[0];
+        const tx = touch ? touch.clientX : downX;
+        const ty = touch ? touch.clientY : downY;
+        const tapDist = Math.hypot(tx - lastTapX, ty - lastTapY);
+        if (now - lastTapTime < 300 && tapDist < 36) {
+          lastTapTime = 0;
+          if (zoomScale > 1.15) {
+            zoomToPoint(1, tx, ty, true);
+          } else {
+            zoomToPoint(2.5, tx, ty, true);
+          }
+          return;
+        }
+        lastTapTime = now;
+        lastTapX = tx;
+        lastTapY = ty;
+        return;
+      }
+
+      // Swipe-down release at 1x closes seamlessly
+      if (zoomScale <= 1.05 && panY > 85) {
+        animateAndCloseZoom();
+        return;
+      }
+      zoomModal.style.background = 'rgba(6, 8, 11, 0.97)';
+      zoomModalImg.style.opacity = '1';
+      clampPan();
+      applyZoomTransform(true);
+    }
   });
 
-  clippingFrame.addEventListener('click', openZoomModal);
+  // Card thumbnail: single tap opens fit (1x), double tap opens zoomed (2.1x)
+  let cardTapTimer = null;
+  let cardLastTap = 0;
+  clippingFrame.addEventListener('click', () => {
+    const now = Date.now();
+    if (now - cardLastTap < 280) {
+      if (cardTapTimer) {
+        clearTimeout(cardTapTimer);
+        cardTapTimer = null;
+      }
+      cardLastTap = 0;
+      openZoomModal(2.1);
+      return;
+    }
+    cardLastTap = now;
+    cardTapTimer = setTimeout(() => {
+      cardTapTimer = null;
+      openZoomModal(1);
+    }, 180);
+  });
 
   // ========================================================================
   // Keyboard Shortcuts
@@ -1124,53 +1363,77 @@
         saveFeedbackMap(map);
         updateFeedbackUI(story);
         updateDrawerRatingBadge(currentIndex);
+        scheduleSilentFeedbackSync();
       });
     });
   }
 
+  async function pushFeedbackToGitHub(pat, interactive) {
+    const map = loadFeedbackMap();
+    const ratings = Object.values(map);
+    if (ratings.length === 0) {
+      if (interactive) alert('Rate at least 1 story first.');
+      return;
+    }
+    if (syncFeedbackBtn && interactive) {
+      syncFeedbackBtn.textContent = 'Syncing...';
+    }
+    try {
+      const apiUrl = 'https://api.github.com/repos/garvetx-a11y/bhaskar-speed-news/contents/feedback.json';
+      let sha = null;
+      const getRes = await fetch(apiUrl, { headers: { Authorization: `Bearer ${pat}`, Accept: 'application/vnd.github+json' } });
+      if (getRes.ok) {
+        const existing = await getRes.json();
+        sha = existing.sha;
+      }
+      const payloadObj = { updated_at: new Date().toISOString(), total: ratings.length, ratings };
+      const contentB64 = btoa(unescape(encodeURIComponent(JSON.stringify(payloadObj, null, 2))));
+      const putBody = { message: `Feedback sync (${ratings.length} ratings)`, content: contentB64 };
+      if (sha) putBody.sha = sha;
+
+      const putRes = await fetch(apiUrl, {
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${pat}`, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' },
+        body: JSON.stringify(putBody)
+      });
+      if (!putRes.ok) {
+        if (putRes.status === 401 || putRes.status === 403) localStorage.removeItem(GH_PAT_KEY);
+        throw new Error(`GitHub HTTP ${putRes.status}`);
+      }
+      if (syncFeedbackBtn) {
+        syncFeedbackBtn.innerHTML = `Synced (<span id="feedbackCount">${ratings.length}</span>)`;
+      }
+    } catch (err) {
+      if (interactive) alert('Sync error: ' + err.message);
+      if (syncFeedbackBtn) {
+        syncFeedbackBtn.innerHTML = `Sync Ratings (<span id="feedbackCount">${ratings.length}</span>)`;
+      }
+    }
+  }
+
+  function scheduleSilentFeedbackSync() {
+    const pat = localStorage.getItem(GH_PAT_KEY) || '';
+    if (!pat) return;
+    if (autoSyncTimer) clearTimeout(autoSyncTimer);
+    autoSyncTimer = setTimeout(() => {
+      pushFeedbackToGitHub(pat, false);
+    }, 2000);
+  }
+
   if (syncFeedbackBtn) {
-    syncFeedbackBtn.addEventListener('click', async () => {
+    syncFeedbackBtn.addEventListener('click', () => {
       const map = loadFeedbackMap();
-      const ratings = Object.values(map);
-      if (ratings.length === 0) {
-        alert('पहले कम से कम 1 खबर को ✕, ✓ या ✓✓ रेट करें।');
+      if (Object.keys(map).length === 0) {
+        alert('Rate at least 1 story first.');
         return;
       }
       let pat = localStorage.getItem(GH_PAT_KEY) || '';
       if (!pat) {
-        pat = (prompt('GitHub Token (ghp_...) डालें (सिर्फ आपके फोन में सेव रहेगा):') || '').trim();
+        pat = (prompt('Enter GitHub token (stored only on this device):') || '').trim();
         if (!pat) return;
         localStorage.setItem(GH_PAT_KEY, pat);
       }
-
-      syncFeedbackBtn.textContent = '⏳ Syncing...';
-      try {
-        const apiUrl = 'https://api.github.com/repos/garvetx-a11y/bhaskar-speed-news/contents/feedback.json';
-        let sha = null;
-        const getRes = await fetch(apiUrl, { headers: { Authorization: `Bearer ${pat}`, Accept: 'application/vnd.github+json' } });
-        if (getRes.ok) {
-          const existing = await getRes.json();
-          sha = existing.sha;
-        }
-        const payloadObj = { updated_at: new Date().toISOString(), total: ratings.length, ratings };
-        const contentB64 = btoa(unescape(encodeURIComponent(JSON.stringify(payloadObj, null, 2))));
-        const putBody = { message: `ML Feedback sync (${ratings.length} ratings)`, content: contentB64 };
-        if (sha) putBody.sha = sha;
-
-        const putRes = await fetch(apiUrl, {
-          method: 'PUT',
-          headers: { Authorization: `Bearer ${pat}`, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' },
-          body: JSON.stringify(putBody)
-        });
-        if (!putRes.ok) {
-          if (putRes.status === 401 || putRes.status === 403) localStorage.removeItem(GH_PAT_KEY);
-          throw new Error(`GitHub HTTP ${putRes.status}`);
-        }
-        syncFeedbackBtn.innerHTML = `✅ Synced (<span id="feedbackCount">${ratings.length}</span>)`;
-      } catch (err) {
-        alert('Sync error: ' + err.message);
-        syncFeedbackBtn.innerHTML = `☁️ Sync (<span id="feedbackCount">${ratings.length}</span>)`;
-      }
+      pushFeedbackToGitHub(pat, true);
     });
   }
 
